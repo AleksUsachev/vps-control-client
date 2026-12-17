@@ -1,4 +1,4 @@
-# VPS Control Client 1.0.9 · Build 68 · Linux R1
+# VPS Control Client 1.0.10 · Build 69 · Linux R2
 
 Первая тестовая Linux amd64/x86_64 версия. Целевые системы: Ubuntu
 22.04/24.04, Linux Mint 21/22, Debian 12/13 с systemd. Это исходники для
@@ -31,14 +31,14 @@ digest, сборка безопасно остановится до предос
 без запуска VPN. Затем Flutter analyze/test/build и создание deb.
 Установка пакета не производится самим сборочным скриптом.
 
-Путь результата: dist/VPS-Control-Client-1.0.9-Linux-amd64.deb.
+Путь результата: dist/VPS-Control-Client-1.0.10-Linux-amd64.deb.
 Собирать на выбранном дистрибутиве или на наиболее старом из поддерживаемых
 с последующим тестированием на каждом; бинарник с новой glibc может не
 запуститься на более старой системе.
 
 ## Установка и первый запуск
 
-    sudo apt install ./dist/VPS-Control-Client-1.0.9-Linux-amd64.deb
+    sudo apt install ./dist/VPS-Control-Client-1.0.10-Linux-amd64.deb
     sudo usermod -aG vcc-vpn "$USER"
 
 Выйдите из сеанса Linux и войдите снова один раз, чтобы новый доступ группы

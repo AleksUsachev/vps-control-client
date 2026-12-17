@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_vless/flutter_vless.dart';
+import 'runtime_diagnostics.dart';
 
 abstract class DesktopBackend {
   Future<void> initialize();
@@ -115,7 +116,8 @@ class LinuxBackend implements DesktopBackend {
       final report=response['result'];
       if(report is! Map<String,dynamic>)throw const FormatException('native reply');
       _apply(report);
-      if(response['error']!=null)throw PlatformException(code:'LINUX_START_FAILED');
+      // Preserve the native start cause even after the mandatory clean stop.
+      if(response['error']!=null)throw PlatformException(code:linuxNativeFailureCode(response['error']));
       return report;
     }on TimeoutException{
       // Closing the lease forces the service to tear down, including a late start.

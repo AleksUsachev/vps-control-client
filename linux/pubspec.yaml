@@ -1,7 +1,7 @@
 name: vcc_client
 description: VPS Control Client for Windows and Linux
 publish_to: none
-version: 1.0.9+68
+version: 1.0.10+69
 environment:
   sdk: '>=3.11.0 <4.0.0'
   flutter: '>=3.44.0'

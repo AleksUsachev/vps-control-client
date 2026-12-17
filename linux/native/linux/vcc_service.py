@@ -47,6 +47,27 @@ def safe_json_write(path, data, uid=None, gid=None):
         if uid is not None: os.fchown(f.fileno(),uid,gid)
     os.replace(tmp,path)
 
+def prepare_session_directory(path, gid):
+    # The systemd service uses UMask=0077. mkdir(0710) alone becomes 0700,
+    # leaving the isolated worker unable to traverse to its own 0600 config.
+    # Start private, assign the dedicated group, then set the exact mode.
+    path.mkdir(mode=0o700)
+    try:
+        os.chown(path,0,gid)
+        os.chmod(path,0o710)
+    except Exception:
+        path.rmdir()
+        raise
+
+def safe_failure_code(e):
+    if isinstance(e,Failure):
+        code=str(e)
+        if re.fullmatch(r'[A-Z][A-Z0-9_]{1,39}',code):return code
+    if isinstance(e,PermissionError):return 'LOCAL_PERMISSION_DENIED'
+    if isinstance(e,subprocess.TimeoutExpired):return 'WORKER_TIMEOUT'
+    if isinstance(e,OSError):return 'START_OS_ERROR'
+    return 'START_FAILED'
+
 def valid_tag(s):
     return isinstance(s,str) and 0 < len(s) <= 128 and not any(ord(c)<32 for c in s)
 
@@ -271,16 +292,16 @@ class Session:
         opts={}
         if uid is not None: opts=dict(user=uid,group=gid,extra_groups=[])
         p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                           cwd=self.directory,env={'PATH':'/usr/sbin:/usr/bin','LANG':'C','XRAY_LOCATION_ASSET':'/usr/lib/vcc-client/runtime'},**opts)
+                           cwd=self.directory,env={'PATH':'/usr/sbin:/usr/bin','LANG':'C','XRAY_LOCATION_ASSET':str(Path(XRAY).parent)},**opts)
         self.parts.append(p);return p
-    def validate_worker(self,args,uid=None,gid=None):
+    def validate_worker(self,args,uid=None,gid=None,code='CONFIG_REJECTED'):
         opts={} if uid is None else dict(user=uid,group=gid,extra_groups=[])
         p=subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,cwd=self.directory,
-                         env={'PATH':'/usr/sbin:/usr/bin','LANG':'C','XRAY_LOCATION_ASSET':'/usr/lib/vcc-client/runtime'},timeout=15,**opts)
-        need(p.returncode==0,'CONFIG_REJECTED')
+                         env={'PATH':'/usr/sbin:/usr/bin','LANG':'C','XRAY_LOCATION_ASSET':str(Path(XRAY).parent)},timeout=15,**opts)
+        need(p.returncode==0,code)
     def start(self,profile,peer_uid,alive=lambda:True):
         need(self.state=='disconnected','BUSY')
-        self.state='connecting';self.code='STARTING'
+        self.state='connecting';self.code='STARTING';stage='ADMISSION'
         try:
             account=pwd.getpwnam('vcc-xray')
             uid,gid=account.pw_uid,account.pw_gid
@@ -294,17 +315,23 @@ class Session:
             self.proof=socket.socket()
             self.proof.bind(('127.0.0.1',0));self.proof.listen(1);self.proof.settimeout(3)
             proof_port=self.proof.getsockname()[1]
+            stage='PROFILE'
             xconf=bootstrap_endpoints(profile_for_worker(profile,port,usr,pw,proof_port))
             sconf=tun_config(iface,port,usr,pw,dnsport,'-6' in fs)
-            self.directory=ROOT/('session-'+token); self.directory.mkdir(mode=0o710)
-            os.chown(self.directory,0,gid)
+            stage='SESSION_DIRECTORY'
+            directory=ROOT/('session-'+token)
+            prepare_session_directory(directory,gid)
+            self.directory=directory
             xp=self.directory/'xray.json';sp=self.directory/'tun.json'
             safe_json_write(xp,xconf,uid,gid);safe_json_write(sp,sconf)
             # Config check before any route mutation.
-            self.validate_worker([XRAY,'run','-test','-config',str(xp)],uid,gid)
-            self.validate_worker([SING,'check','-c',str(sp)])
+            stage='XRAY_VALIDATE'
+            self.validate_worker([XRAY,'run','-test','-config',str(xp)],uid,gid,code='XRAY_CONFIG_REJECTED')
+            stage='TUN_VALIDATE'
+            self.validate_worker([SING,'check','-c',str(sp)],code='TUN_CONFIG_REJECTED')
             need(alive() and not STOP,'LEASE_LOST')
             safe_json_write(JOURNAL,{'iface':iface,'nft':name,'uid':uid,'families':fs})
+            stage='XRAY_START'
             x=self.spawn([XRAY,'run','-config',str(xp)],uid,gid)
             deadline=now()+4
             while now()<deadline:
@@ -312,6 +339,7 @@ class Session:
                 try: verify_socks(port,usr,pw);break
                 except (OSError,Failure): time.sleep(.1)
             else: raise Failure('SOCKS_NOT_READY')
+            stage='TUN_START'
             s=self.spawn([SING,'run','-c',str(sp)])
             deadline=now()+5
             while now()<deadline:
@@ -326,6 +354,7 @@ class Session:
             else: raise Failure('TUN_NOT_READY')
             need(alive() and not STOP,'LEASE_LOST')
             need(self.underlay==route_fingerprint(),'NETWORK_CHANGED')
+            stage='ROUTES'
             for f in fs:
                 call(IP,f,'route','add','default','dev',iface,'table',str(TABLE))
                 call(IP,f,'rule','add','pref',str(PREF[0]),'uidrange',f'{uid}-{uid}','lookup','main')
@@ -333,10 +362,12 @@ class Session:
                 call(IP,f,'rule','add','pref',str(PREF[2]),'lookup',str(TABLE))
             # Only DNS output, only our random table. No permanent resolv.conf
             # edits, no firewall policy replacement and no imported root rules.
+            stage='DNS_REDIRECT'
             nft=f"add table inet {name}\nadd chain inet {name} output {{ type nat hook output priority -101; policy accept; }}\n"
             for proto in ('tcp','udp'):
                 nft+=f"add rule inet {name} output meta skuid != {uid} {proto} dport 53 redirect to :{dnsport}\n"
             call(NFT,'-f','-',data=nft)
+            stage='ROUTE_PROOF'
             for f,target in [('-4','1.1.1.1')]+([('-6','2606:4700:4700::1111')] if '-6' in fs else []):
                 r=ji(f,'route','get',target,'uid',str(peer_uid))
                 need(r and r[0].get('dev')==iface,'ROUTE_PROOF_FAILED')
@@ -344,6 +375,7 @@ class Session:
             need(nft_exists(name) and all(p.poll() is None for p in self.parts),'WORKER_NOT_READY')
             # Private forwarding proof: kernel TUN -> sing-box -> authenticated
             # Xray SOCKS -> local challenge. No public IP or DNS precondition.
+            stage='LOCAL_FORWARDING_PROOF'
             nonce=secrets.token_bytes(24);answer=secrets.token_bytes(24)
             def responder():
                 try:
@@ -365,7 +397,9 @@ class Session:
             self.state='connected'; self.code='TUN_ROUTES_AND_LOCAL_FORWARDING_CONFIRMED'
             xp.unlink(missing_ok=True);sp.unlink(missing_ok=True)
         except Exception as e:
-            code=str(e) if isinstance(e,Failure) else 'START_FAILED'
+            code=safe_failure_code(e)
+            # Static stage and sanitized identifier only: no profile, URLs or raw exceptions.
+            print(f'VCC_START_FAILURE stage={stage} code={code}',file=sys.stderr,flush=True)
             self.stop(code)
             raise Failure(code)
     def read_counts(self):

@@ -38,7 +38,7 @@ install -m 0644 native/linux/app_icon.png "$STAGE/usr/share/icons/hicolor/512x51
 install -m 0755 native/linux/{postinst,prerm,postrm} "$STAGE/DEBIAN/"
 cat > "$STAGE/DEBIAN/control" <<'CONTROL'
 Package: vps-control-client
-Version: 1.0.9-1
+Version: 1.0.10-1
 Section: net
 Priority: optional
 Architecture: amd64
@@ -51,7 +51,7 @@ test -x "$STAGE/opt/vps-control-client/vcc_client"
 test -x "$STAGE/usr/lib/vcc-client/runtime/xray"
 test -x "$STAGE/usr/lib/vcc-client/runtime/sing-box"
 test -s "$STAGE/usr/lib/vcc-client/runtime/geosite.dat"
-OUT="$ROOT/dist/VPS-Control-Client-1.0.9-Linux-amd64.deb"
+OUT="$ROOT/dist/VPS-Control-Client-1.0.10-Linux-amd64.deb"
 dpkg-deb --root-owner-group --build "$STAGE" "$OUT"
 dpkg-deb --info "$OUT"
 sha256sum "$OUT"

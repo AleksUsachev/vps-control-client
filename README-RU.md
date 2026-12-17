@@ -4,7 +4,7 @@ VPN-клиент для VPS Control Cloud. Это репозиторий исх�
 приложений, а не серверной панели управления.
 
 В первую очередь опубликованы экспериментальные исходники Windows x64 и
-Linux amd64 (1.0.9 Build 68). Исходники macOS, Android и iOS планируются
+Linux amd64 (1.0.10 Build 69, Windows — 1.0.9 Build 68). Исходники macOS, Android и iOS планируются
 отдельными проверенными коммитами. Реальные VPN-тесты и проверка восстановления
 сети на целевых ОС необходимы перед публичной раздачей.
 
@@ -13,7 +13,7 @@ Linux amd64 (1.0.9 Build 68). Исходники macOS, Android и iOS план�
 - [Windows: EXE](windows/README-RU.md)
 - [Linux: DEB](linux/README-RU.md)
 
-В разделе Actions выберите **VCC Desktop 1.0.9 Build 68** и Run workflow.
+В разделе Actions выберите **VCC Desktop test builds** и Run workflow.
 Сборка также автоматически запускается после изменения десктопного кода или
 workflow в main. Опция upload_artifacts включена по умолчанию (можно выключить
 при ручном запуске). Тестовые неподписанные установщики доступны для скачивания

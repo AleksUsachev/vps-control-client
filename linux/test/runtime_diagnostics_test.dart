@@ -1,6 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vcc_client/runtime_diagnostics.dart';
 void main(){
+ test('Linux failure survives cleanup as a closed code',(){
+   expect(linuxNativeFailureCode('XRAY_CONFIG_REJECTED'),'XRAY_CONFIG_REJECTED');
+   expect(linuxNativeFailureCode('FOREIGN_POLICY_ROUTING'),'FOREIGN_POLICY_ROUTING');
+   expect(linuxNativeFailureCode('vless://secret'),'LINUX_START_FAILED');
+   expect(linuxNativeFailureCode('ARBITRARY_SECRET'),'LINUX_START_FAILED');
+   expect(linuxNativeFailureCode(null),'LINUX_START_FAILED');
+ });
  test('validation is closed and safe',(){expect(validationSummary('invalid','coreCheck','outbounds',2),'VALIDATION: invalid · stage=coreCheck · section=outbounds · index=2');});
  test('unknown strings cannot escape',(){expect(validationSummary('secret','token','host',-1),'VALIDATION: unknown · stage=— · section=— · index=—');});
  test('occupied port',(){expect(runtimeFailureCategory('bind: address already in use','secret'),'LOCAL_PORT_IN_USE');});

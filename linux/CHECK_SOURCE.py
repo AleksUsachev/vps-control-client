@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline source checks. These are not native tunnel acceptance tests."""
-import ast, copy, importlib.util, json, os, re, subprocess, sys, tempfile, unittest, xml.etree.ElementTree as ET
+import ast, stat, copy, importlib.util, json, os, re, subprocess, sys, tempfile, unittest, xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parent
@@ -38,7 +38,7 @@ class Common(unittest.TestCase):
         self.assertNotIn('writeAsString',s)
     def test_platform_source(self):
         s=(ROOT/'pubspec.yaml').read_text()
-        self.assertIn('version: 1.0.9+68',s)
+        self.assertIn('version: 1.0.10+69',s)
         self.assertNotIn('mobile_scanner',s)
         self.assertIn('flutter_vless: 1.1.8+1',s)
     def test_no_bundled_profiles(self):
@@ -47,6 +47,28 @@ class Common(unittest.TestCase):
                 self.assertNotIn(p.suffix.lower(),('.dmg','.apk','.exe','.deb','.mobileprovision','.p12','.jks'))
 @unittest.skipUnless(LIN.exists(),'Windows archive')
 class Linux(unittest.TestCase):
+    def test_session_directory_under_systemd_umask(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/'session-test'
+            previous=os.umask(0o077)
+            try:
+                with patch.object(svc.os,'chown') as chown:
+                    svc.prepare_session_directory(p,1234)
+                chown.assert_called_once_with(p,0,1234)
+                self.assertEqual(stat.S_IMODE(p.stat().st_mode),0o710)
+                svc.safe_json_write(p/'test.json',{'test':True})
+                self.assertEqual(stat.S_IMODE((p/'test.json').stat().st_mode),0o600)
+            finally:os.umask(previous)
+    def test_specific_rejection_code(self):
+        session=svc.Session()
+        session.directory=Path('/tmp')
+        with patch.object(svc.subprocess,'run',return_value=subprocess.CompletedProcess([],1)):
+            with self.assertRaisesRegex(svc.Failure,'XRAY_CONFIG_REJECTED'):
+                session.validate_worker(['xray'],code='XRAY_CONFIG_REJECTED')
+        self.assertEqual(svc.safe_failure_code(svc.Failure('CONFIG_REJECTED')),'CONFIG_REJECTED')
+        self.assertEqual(svc.safe_failure_code(svc.Failure('NO_IPV4_UNDERLAY')),'NO_IPV4_UNDERLAY')
+        self.assertEqual(svc.safe_failure_code(svc.Failure('/secret')),'START_FAILED')
+        self.assertEqual(svc.safe_failure_code(PermissionError('private path')),'LOCAL_PERMISSION_DENIED')
     def test_preserve_routing(self):
         original=fixture();saved=copy.deepcopy(original)
         c=svc.profile_for_worker(original,12345,'u','secret',12346)
