@@ -32,11 +32,6 @@ String protocolLabel(String config){
     return tags.isEmpty?'Xray':tags.join(' / ');
   }catch(_){return 'Xray';}
 }
-String flagEmoji(String? code){
-  if(code==null||!RegExp(r'^[A-Z]{2}$').hasMatch(code))return '🌐';
-  return String.fromCharCodes(code.codeUnits.map((n)=>0x1f1e6+n-65));
-}
-
 // Minimal bounded reader for the bundled Xray GeoIPList protobuf.
 // Read only country entries and CIDRs. No external API or profile credentials.
 class _Reader {

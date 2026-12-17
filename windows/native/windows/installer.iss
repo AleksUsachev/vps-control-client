@@ -7,7 +7,7 @@
 [Setup]
 AppId={{667BBBC5-3C77-4F4C-9669-E2E3A725B603}
 AppName=VPS Control Client
-AppVersion=1.0.9
+AppVersion=1.0.13
 DefaultDirName={autopf}\VPS Control Client
 DisableDirPage=yes
 DefaultGroupName=VPS Control Client
@@ -17,7 +17,7 @@ PrivilegesRequired=admin
 AppMutex=Global\VCCDesktopLauncher1,Global\VCCDesktopRunner1
 UninstallDisplayIcon={app}\VPS-Control-Client.exe
 OutputDir={#OutputFolder}
-OutputBaseFilename=VPS-Control-Client-1.0.9-Windows-x64-Setup
+OutputBaseFilename=VPS-Control-Client-1.0.13-Windows-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

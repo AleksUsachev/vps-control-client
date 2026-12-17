@@ -18,7 +18,7 @@ are not part of this repository.
 
 | Platform | Source status | Distribution status |
 |---|---|---|
-| Windows x64 | Initial desktop source, v1.0.9 Build 68 | Experimental; CI and device acceptance pending |
+| Windows x64 | v1.0.13 (bundled country flags) Build 72 | Experimental; CI and device acceptance pending |
 | Linux amd64 | v1.0.12 Build 71 (active profile switching) | Experimental; CI and device acceptance pending |
 | macOS | Existing client; source publication planned | Separate distribution |
 | Android | Existing client; source publication planned | Separate distribution |

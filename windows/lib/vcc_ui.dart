@@ -1,10 +1,27 @@
 import 'localization.dart';
 import 'package:flutter/material.dart';
+import 'package:country_flags/country_flags.dart' as flags;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 
 const cyan=Color(0xff56e5ff),violet=Color(0xffa78bfa),muted=Color(0xffa5b1ca),green=Color(0xff54e2b1);
 ThemeData vccTheme()=>ThemeData(useMaterial3:true,brightness:Brightness.dark,colorScheme:ColorScheme.fromSeed(seedColor:cyan,brightness:Brightness.dark).copyWith(primary:cyan,secondary:violet,surface:const Color(0xff121a33)),scaffoldBackgroundColor:const Color(0xff090e22),fontFamily:null,visualDensity:VisualDensity.compact);
+/// Image-based, bundled country flags. Windows does not render regional
+/// indicator emoji consistently. This widget requests no external resources.
+class VccCountryFlag extends StatelessWidget {
+ final String? country;
+ final double height;
+ const VccCountryFlag({super.key,required this.country,this.height=19});
+ @override Widget build(BuildContext context){
+   final code=country?.trim().toUpperCase();
+   final fallback=Icon(Icons.public,color:cyan,size:height);
+   if(code==null||!RegExp(r'^[A-Z]{2}$').hasMatch(code)||const ['XX','ZZ','EU','AP'].contains(code))return fallback;
+   final image=flags.CountryFlag.fromCountryCode(code,
+       theme:flags.ImageTheme(width:height*1.5,height:height,shape:const flags.RoundedRectangle(2)));
+   if(image.flagCode==null)return fallback;
+   return Semantics(label:code,child:image);
+ }
+}
 class VccBackground extends StatelessWidget {
  final Widget child;const VccBackground({super.key,required this.child});
  @override Widget build(BuildContext context)=>Stack(fit:StackFit.expand,children:[

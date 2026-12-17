@@ -20,7 +20,7 @@ import 'cloud_control.dart';
 import 'localization.dart';
 import 'vcc_ui.dart';
 
-const appVersion='1.0.9';
+const appVersion='1.0.13';
 Future<void> main(List<String> args)async{
   WidgetsFlutterBinding.ensureInitialized();
   // Only the installed Windows launcher invokes the same native stop path
@@ -225,7 +225,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
   Widget profileName(SavedProfile e,{int maxLines=1,TextStyle? style,TextAlign? textAlign}){
     final observedExit=exits.value[e.id];
     return Row(mainAxisSize:MainAxisSize.min,children:[
-      if(observedExit!=null)...[Text(flagEmoji(observedExit.country),style:const TextStyle(fontSize:20)),const SizedBox(width:7)],
+      if(observedExit!=null)...[VccCountryFlag(country:observedExit.country,height:19),const SizedBox(width:7)],
       Flexible(child:Text(tr(name(e)),maxLines:maxLines,overflow:TextOverflow.ellipsis,style:style,textAlign:textAlign)),
     ]);
   }
@@ -558,7 +558,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     try{extra=filteredSupportSnapshot(await core.snapshot().timeout(const Duration(seconds:4)));}catch(_){}
     final domainHealth=await domainResult;
     if(!mounted)return;
-    final report=['VPS Control Client $appVersion (68)','Xray $coreVersion','NATIVE: ${observed?status.connectionState.name:"unknown"}','EXIT COUNTRY: $exitDiagnostic','ROUTING: Xray profile / ${Platform.isWindows?"Wintun":"Linux TUN"}','DOMAIN PROBE: $domainHealth',Platform.isWindows?'WFP: native session protection':'FAIL OPEN: stop / lease expiry / network change',if(diagnostic.isNotEmpty)diagnostic,if(extra.isNotEmpty)extra].join('\n');
+    final report=['VPS Control Client $appVersion (72)','Xray $coreVersion','NATIVE: ${observed?status.connectionState.name:"unknown"}','EXIT COUNTRY: $exitDiagnostic','ROUTING: Xray profile / ${Platform.isWindows?"Wintun":"Linux TUN"}','DOMAIN PROBE: $domainHealth',Platform.isWindows?'WFP: native session protection':'FAIL OPEN: stop / lease expiry / network change',if(diagnostic.isNotEmpty)diagnostic,if(extra.isNotEmpty)extra].join('\n');
     await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const VccText('Диагностика'),content:SingleChildScrollView(child:SelectableText(report)),actions:[TextButton.icon(onPressed:()=>Clipboard.setData(ClipboardData(text:report)),icon:const Icon(Icons.copy),label:const VccText('Копировать')),TextButton(onPressed:()=>Navigator.pop(c),child:const VccText('Закрыть'))]));
   }
   Future<void> settings()async{
@@ -571,7 +571,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
         const Divider(height:28),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.shield_outlined),title:Text(localized('Защита сети','Network protection')),subtitle:Text(Platform.isWindows?localized('Системная защита Windows','Windows session protection'):localized('Без постоянной блокировки сети','No persistent network block')),trailing:const Icon(Icons.chevron_right),onTap:openVpnSettings),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.info_outline),title:const VccText('Диагностика'),onTap:(){Navigator.pop(c);unawaited(diagnostics());}),
-        const Text('VPS Control Client $appVersion · 68',style:TextStyle(color:muted,fontSize:12)),
+        const Text('VPS Control Client $appVersion · 72',style:TextStyle(color:muted,fontSize:12)),
       ])))));
     }finally{settingsOpen=false;}
   }

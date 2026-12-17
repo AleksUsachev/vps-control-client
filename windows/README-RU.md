@@ -1,4 +1,4 @@
-# VPS Control Client 1.0.9 · Build 68 · Windows R1
+# VPS Control Client 1.0.13 · Build 72 · Windows R2
 
 Первая тестовая Windows x64 версия. Это исходный проект, не готовый EXE.
 Интерфейс и профили перенесены из мобильной версии 1.0.9. Прод и ссылки
@@ -23,7 +23,7 @@
 flutter_vless 1.1.8+1, запускает flutter analyze, flutter test и release build,
 проверяет PE x64 и комплект файлов, компилирует launcher и создаёт установщик:
 
-    dist\VPS-Control-Client-1.0.9-Windows-x64-Setup.exe
+    dist\VPS-Control-Client-1.0.13-Windows-x64-Setup.exe
 
 Не запускайте VPN из build/work: launcher предназначен для установленной
 копии в Program Files. Установщик и приложение запрашивают UAC; это
@@ -31,6 +31,13 @@ flutter_vless 1.1.8+1, запускает flutter analyze, flutter test и relea
 только доверенные профили. EXE не подписан сертификатом Authenticode;
 это не публичный релиз и не повод отключать защиту Windows.
 Сценарий не устанавливает Wintun на машине сборки.
+
+## Флаги
+
+Подтверждённая страна выходного IP отображается встроенной SVG-графикой
+country_flags 4.1.2 (MIT) независимо от системного emoji-шрифта. Графика
+также используется для стран кабинета и топологии. Неизвестная страна
+отображается нейтральным глобусом; сетевой probe и маршрутизация не менялись.
 
 ## Проверка
 
