@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+# Stop and verify scoped recovery before removing any runtime.
+systemctl stop vcc-client.socket
+systemctl stop vcc-client.service
+/usr/bin/python3 -I -B /usr/lib/vcc-client/vcc_service.py cleanup
+systemctl disable vcc-client.socket || true

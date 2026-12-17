@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+if [ "$1" != upgrade ]; then systemctl daemon-reload || true; fi
+# User profile Keychain and account membership intentionally retained.

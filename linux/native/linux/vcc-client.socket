@@ -1,0 +1,13 @@
+[Unit]
+Description=VPS Control Client local VPN control socket
+
+[Socket]
+ListenStream=/run/vcc-client.sock
+SocketUser=root
+SocketGroup=vcc-vpn
+SocketMode=0660
+RemoveOnStop=yes
+Service=vcc-client.service
+
+[Install]
+WantedBy=sockets.target

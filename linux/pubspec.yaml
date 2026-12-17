@@ -1,0 +1,27 @@
+name: vcc_client
+description: VPS Control Client for Windows and Linux
+publish_to: none
+version: 1.0.9+68
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+  flutter: '>=3.44.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_vless: 1.1.8+1
+  window_manager: 0.5.1
+  tray_manager: 0.5.2
+  zxing2: 0.2.4
+  image: 4.9.2
+  file_selector: 1.1.0
+  crypto: 3.0.8
+  qr_flutter: 4.1.0
+  flutter_secure_storage: 10.0.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/app_icons/
+    - assets/tray/

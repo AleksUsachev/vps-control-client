@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VPS Control Client
+Comment=VPS Control Cloud VPN client
+Exec=/opt/vps-control-client/vcc_client
+Icon=vps-control-client
+Terminal=false
+Categories=Network;Security;
+StartupNotify=true

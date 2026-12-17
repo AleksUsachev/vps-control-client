@@ -1,0 +1,27 @@
+[Unit]
+Description=VPS Control Client on-demand Linux TUN
+Requires=vcc-client.socket
+After=vcc-client.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B /usr/lib/vcc-client/vcc_service.py
+ExecStopPost=/usr/bin/python3 -I -B /usr/lib/vcc-client/vcc_service.py cleanup
+RuntimeDirectory=vcc-client
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+KillMode=control-group
+TimeoutStopSec=15
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE
+ReadWritePaths=/run/vcc-client
+# /dev/net/tun must remain available. No persistent firewall rules or sysctl writes.

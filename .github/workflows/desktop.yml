@@ -1,0 +1,110 @@
+name: VCC Desktop 1.0.9 Build 68
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/desktop.yml'
+      - 'windows/**'
+      - 'linux/**'
+  workflow_dispatch:
+    inputs:
+      upload_artifacts:
+        description: "Upload unsigned test installers as downloadable public CI artifacts"
+        required: true
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: vcc-desktop-build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    name: Windows x64 EXE
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.44.0'
+          channel: stable
+          architecture: x64
+          cache: false
+      - name: Build installer
+        working-directory: windows
+        shell: pwsh
+        run: |
+          flutter --version
+          flutter doctor -v
+          if ($LASTEXITCODE -ne 0) { Write-Host "Doctor reported unrelated SDK issues; the desktop build checks its own prerequisites." }
+          & .\BUILD_WINDOWS.ps1
+          if (!(Test-Path 'dist/VPS-Control-Client-1.0.9-Windows-x64-Setup.exe')) { throw 'Installer is missing' }
+          $hash = (Get-FileHash 'dist/VPS-Control-Client-1.0.9-Windows-x64-Setup.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  VPS-Control-Client-1.0.9-Windows-x64-Setup.exe" | Set-Content -Encoding ascii 'dist/SHA256SUMS.txt'
+          $project = Get-ChildItem work -Directory | Where-Object Name -Like 'windows-*'
+          if ($project.Count -ne 1) { throw 'Ambiguous build workspace' }
+          Copy-Item (Join-Path $project.FullName 'pubspec.lock') 'dist/pubspec.lock'
+      - name: Upload unsigned test artifact
+        if: github.event_name == 'push' || inputs.upload_artifacts == true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: VPS-Control-Client-Windows-x64-Build68
+          path: |
+            windows/dist/VPS-Control-Client-1.0.9-Windows-x64-Setup.exe
+            windows/dist/SHA256SUMS.txt
+            windows/dist/pubspec.lock
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Linux amd64 DEB
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev python3 git curl unzip xz-utils zip libglu1-mesa libstdc++-12-dev ca-certificates
+      - name: Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.44.0'
+          channel: stable
+          architecture: x64
+          cache: false
+      - name: Build package
+        working-directory: linux
+        run: |
+          flutter --version
+          flutter doctor -v || true
+          bash BUILD_LINUX.sh
+          test -s dist/VPS-Control-Client-1.0.9-Linux-amd64.deb
+          (cd dist && sha256sum VPS-Control-Client-1.0.9-Linux-amd64.deb > SHA256SUMS.txt)
+          cp work/linux-*/app/pubspec.lock dist/pubspec.lock
+          cp work/linux-*/runtime/runtime-manifest.json dist/runtime-manifest.json
+          dpkg-deb --info dist/VPS-Control-Client-1.0.9-Linux-amd64.deb
+      - name: Upload unsigned test artifact
+        if: github.event_name == 'push' || inputs.upload_artifacts == true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: VPS-Control-Client-Linux-amd64-Build68
+          path: |
+            linux/dist/VPS-Control-Client-1.0.9-Linux-amd64.deb
+            linux/dist/SHA256SUMS.txt
+            linux/dist/pubspec.lock
+            linux/dist/runtime-manifest.json
+          if-no-files-found: error
+          retention-days: 7

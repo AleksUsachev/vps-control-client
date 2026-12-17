@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+if ! getent group vcc-vpn >/dev/null; then groupadd --system vcc-vpn; fi
+if ! getent passwd vcc-xray >/dev/null; then
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vcc-xray
+fi
+# Socket activation only; install never starts a VPN.
+systemctl daemon-reload
+systemctl enable --now vcc-client.socket

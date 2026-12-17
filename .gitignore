@@ -1,0 +1,22 @@
+.DS_Store
+**/.dart_tool/
+**/build/
+**/work/
+**/dist/
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.jks
+**/*.p12
+**/*.mobileprovision
+build-results/
+.ci-state.json
+# Local profiles and signing materials must never enter source history.
+**/profiles.local.json
+**/secrets.json
+**/*.pem
+**/*.key
+**/*.keystore
+**/*.pfx
+**/*.provisionprofile
+**/local.properties
