@@ -46,7 +46,11 @@ jobs:
           sudo unshare --net --mount --propagation private -- bash -euc '
             mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /sys
             caps=$(sed -n "s/^CapabilityBoundingSet=//p" native/linux/vcc-client.service | tr "[:upper:]" "[:lower:]" | sed "s/cap_//g; s/ /,+/g; s/^/-all,+/")
-            exec setpriv --no-new-privs --bounding-set="$caps" -- python3 -B "$1" "$2"
+            host_net=$(stat -Lc %i /proc/1/ns/net)
+            host_mnt=$(stat -Lc %i /proc/1/ns/mnt)
+            test "$(stat -Lc %i /proc/self/ns/net)" != "$host_net"
+            test "$(stat -Lc %i /proc/self/ns/mnt)" != "$host_mnt"
+            exec setpriv --no-new-privs --bounding-set="$caps" -- python3 -B "$1" "$2" "$host_net" "$host_mnt"
           ' _ native/linux/check_isolated_session.py "$runtime/runtime"
       - name: Flutter SDK
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0

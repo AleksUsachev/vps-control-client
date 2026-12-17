@@ -9,8 +9,8 @@ import sys
 from pathlib import Path
 import vcc_service as svc
 
-def main():
-    if os.geteuid()!=0 or os.stat('/proc/self/ns/net').st_ino==os.stat('/proc/1/ns/net').st_ino:
+def main(host_net):
+    if os.geteuid()!=0 or os.stat('/proc/self/ns/net').st_ino==host_net:
         raise SystemExit('REFUSED: root in private test network required')
     fields=dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line)
     assert not int(fields['CapEff'],16)&(1<<5),'CAP_KILL must be absent'
@@ -33,4 +33,4 @@ def main():
                 child.wait(timeout=5)
     print('PREVIOUS CROSS-UID SIGNAL DENIED / SCOPED PIDFD SIGTERM AND SIGKILL PASS / NO CAP_KILL')
 
-if __name__=='__main__':main()
+if __name__=='__main__':main(int(sys.argv[1]))

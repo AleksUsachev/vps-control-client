@@ -68,8 +68,13 @@ def socket_acceptance(base, config, second, peer):
     print('ISOLATED SOCKET RPC START / SWITCH A-B-A-B / REJECTED REPLACEMENT / STOP PASS')
 
 def main():
-    if os.geteuid()!=0 or any(os.stat(f'/proc/self/ns/{kind}').st_ino==os.stat(f'/proc/1/ns/{kind}').st_ino for kind in ('net','mnt')):
+    # PID 1's namespace links require privileges that the packaged unit
+    # intentionally lacks. The trusted CI launcher reads them before drop.
+    if len(sys.argv)!=4 or os.geteuid()!=0:
         raise SystemExit('REFUSED: root private network and mount namespaces required')
+    host_net,host_mnt=map(int,sys.argv[2:4])
+    if any(os.stat(f'/proc/self/ns/{kind}').st_ino==inode for kind,inode in (('net',host_net),('mnt',host_mnt))):
+        raise SystemExit('REFUSED: test shares host namespace')
     if not stat.S_ISCHR(Path('/dev/net/tun').stat().st_mode):
         raise SystemExit('TUN device unavailable on CI runner')
     # Match the actual packaged service capability set, not unrestricted root.
@@ -84,7 +89,7 @@ def main():
     assert proc['NoNewPrivs'].strip()=='1'
     print('PACKAGED SERVICE CAPABILITY RESTRICTIONS / NO NEW PRIVILEGES PASS')
     from check_signal_capability import main as signal_acceptance
-    signal_acceptance()
+    signal_acceptance(host_net)
     # Fresh network namespace: fake underlay, no veth/physical uplink.
     ip('link','set','lo','up')
     ip('link','add','smoke0','type','dummy')
