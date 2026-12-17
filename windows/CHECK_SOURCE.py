@@ -16,28 +16,28 @@ def fixture():
 class Common(unittest.TestCase):
     def test_python_syntax(self):
         for p in ROOT.rglob('*.py'):
-            if 'work' not in p.parts and 'dist' not in p.parts:ast.parse(p.read_text(),filename=str(p))
+            if 'work' not in p.parts and 'dist' not in p.parts:ast.parse(p.read_text(encoding='utf-8'),filename=str(p))
     def test_brand(self):
         for s in ('offline','online','working','recovery'):
             self.assertTrue((ROOT/'assets/tray'/f'{s}.png').read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
             self.assertTrue((ROOT/'assets/tray'/f'{s}.ico').read_bytes().startswith(b'\x00\x00\x01\x00'))
     def test_ui_state(self):
-        s=(ROOT/'lib/main.dart').read_text()
+        s=(ROOT/'lib/main.dart').read_text(encoding='utf-8')
         self.assertIn('if(stateChanged){setState(apply);updateTray();}',s)
         self.assertIn('ValueListenableBuilder<VlessStatus>(valueListenable:traffic',s)
         self.assertIn('!quitting&&ready',s)
-        self.assertIn('await core.stop', (ROOT/'lib/desktop_backend.dart').read_text())
+        self.assertIn('await core.stop', (ROOT/'lib/desktop_backend.dart').read_text(encoding='utf-8'))
     def test_no_external_gate(self):
-        s=(ROOT/'lib/main.dart').read_text().split('Future<void> toggle()')[1].split('Future<void> finishLateStart()')[0]
+        s=(ROOT/'lib/main.dart').read_text(encoding='utf-8').split('Future<void> toggle()')[1].split('Future<void> finishLateStart()')[0]
         self.assertNotIn('probeTrace',s)
         self.assertNotIn('vpnDomainHealth',s)
         self.assertNotIn('HttpClient',s)
     def test_secure_store(self):
-        s=(ROOT/'lib/secure_store.dart').read_text()
+        s=(ROOT/'lib/secure_store.dart').read_text(encoding='utf-8')
         self.assertIn('FlutterSecureStorage()',s)
         self.assertNotIn('writeAsString',s)
     def test_platform_source(self):
-        s=(ROOT/'pubspec.yaml').read_text()
+        s=(ROOT/'pubspec.yaml').read_text(encoding='utf-8')
         self.assertIn('version: 1.0.9+68',s)
         self.assertNotIn('mobile_scanner',s)
         self.assertIn('flutter_vless: 1.1.8+1',s)
@@ -107,11 +107,11 @@ class Linux(unittest.TestCase):
             with patch.object(svc,'JOURNAL',Path(td)/'journal'),patch.object(svc,'families',return_value=['-4']),patch.object(svc,'rule_list',return_value=[{'priority':1000}]):
                 with self.assertRaisesRegex(svc.Failure,'FOREIGN_POLICY_ROUTING'):svc.preflight('vcc00000000',1234)
     def test_lease_and_scoping(self):
-        s=(LIN/'vcc_service.py').read_text()
+        s=(LIN/'vcc_service.py').read_text(encoding='utf-8')
         self.assertIn('CLOCK_BOOTTIME',s);self.assertIn('LEASE_EXPIRED',s);self.assertIn("alive() and not STOP",s)
         self.assertNotIn('shell=True',s);self.assertNotIn("'-F'",s)
-        self.assertIn('SocketMode=0660',(LIN/'vcc-client.socket').read_text())
-        self.assertIn('ExecStopPost=',(LIN/'vcc-client.service').read_text())
+        self.assertIn('SocketMode=0660',(LIN/'vcc-client.socket').read_text(encoding='utf-8'))
+        self.assertIn('ExecStopPost=',(LIN/'vcc-client.service').read_text(encoding='utf-8'))
     def test_shell_syntax(self):
         for p in [ROOT/'BUILD_LINUX.sh',LIN/'postinst',LIN/'prerm',LIN/'postrm']:
             subprocess.run(['bash','-n',str(p)],check=True)
@@ -121,7 +121,7 @@ class Windows(unittest.TestCase):
         t=ET.parse(WIN/'launcher.manifest')
         self.assertTrue(any(e.get('level')=='requireAdministrator' for e in t.iter()))
     def test_launcher(self):
-        s=(WIN/'Launcher.cs').read_text()
+        s=(WIN/'Launcher.cs').read_text(encoding='utf-8')
         self.assertIn('ProgramFiles',s);self.assertIn('Global\\VCCDesktopLauncher1',s)
         self.assertIn('Run(app,"--recover",45000)',s)
         self.assertIn('UseShellExecute=false',s)
@@ -132,11 +132,11 @@ class Windows(unittest.TestCase):
             (r/'runner.exe.manifest').write_text('<assembly xmlns="urn:schemas-microsoft-com:asm.v1"></assembly>')
             (r/'main.cpp').write_text('int APIENTRY wWinMain(HINSTANCE x) {\nreturn 0;\n}')
             subprocess.run([sys.executable,'-B',str(WIN/'prepare.py'),td],check=True)
-            self.assertIn('CreateMutexW',(r/'main.cpp').read_text())
-            self.assertIn('VPS Control Client',(r/'Runner.rc').read_text())
+            self.assertIn('CreateMutexW',(r/'main.cpp').read_text(encoding='utf-8'))
+            self.assertIn('VPS Control Client',(r/'Runner.rc').read_text(encoding='utf-8'))
             ET.parse(r/'runner.exe.manifest')
     def test_installer(self):
-        s=(WIN/'installer.iss').read_text()
+        s=(WIN/'installer.iss').read_text(encoding='utf-8')
         self.assertIn('AppMutex=',s);self.assertIn('InitializeUninstall()',s)
         self.assertIn('--recover-only',s);self.assertIn('PrivilegesRequired=admin',s)
 if __name__=='__main__':unittest.main(verbosity=2)

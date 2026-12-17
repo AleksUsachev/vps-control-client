@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+# Source files are UTF-8 even on Windows hosts using legacy system code pages.
+$env:PYTHONUTF8 = '1'
 Set-Location $PSScriptRoot
 function Run {
     $exe=$args[0]; $rest=@($args | Select-Object -Skip 1)
