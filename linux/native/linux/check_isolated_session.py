@@ -3,6 +3,8 @@ Requires private network AND mount namespaces, with a matching sysfs. All interf
 that disposable network namespace. The real Xray worker runs unprivileged.
 """
 import copy
+import json
+import socket
 import os
 import pwd
 import shutil
@@ -17,11 +19,72 @@ import vcc_service as svc
 def ip(*args):
     subprocess.run([svc.IP,*args],check=True,stdout=subprocess.DEVNULL,timeout=10)
 
+def socket_acceptance(base, config, second, peer):
+    # Exercise the actual newline-delimited control protocol and single
+    # service lease as a non-root desktop process, not merely Session.start.
+    address=str(base/'ci-control.sock')
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as listener:
+        listener.bind(address);os.chmod(address,0o666);listener.listen(1)
+        pid=os.fork()
+        if pid==0:
+            try:
+                listener.close()
+                os.setgroups([]);os.setgid(peer);os.setuid(peer)
+                with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+                    client.settimeout(90);client.connect(address)
+                    with client.makefile('rwb') as stream:
+                        n=0
+                        def rpc(op,profile=None):
+                            nonlocal n
+                            n+=1;req={'id':n,'op':op}
+                            if profile is not None:req['config']=profile
+                            stream.write(json.dumps(req).encode()+b'\n');stream.flush()
+                            reply=json.loads(stream.readline())
+                            assert reply['id']==n
+                            return reply
+                        assert rpc('status')['result']['state']=='DISCONNECTED'
+                        assert rpc('start',config)['result']['state']=='CONNECTED'
+                        for profile in (second,config,second):
+                            reply=rpc('switch',profile)
+                            assert reply['error'] is None,reply['error']
+                            assert reply['result']['state']=='CONNECTED'
+                            assert rpc('status')['result']['state']=='CONNECTED'
+                        rejected=rpc('switch',{})
+                        assert rejected['error']=='CONFIG_REJECTED',rejected
+                        assert rejected['result']['state']=='DISCONNECTED'
+                        assert rpc('start',config)['result']['state']=='CONNECTED'
+                        assert rpc('stop')['result']['state']=='DISCONNECTED'
+                os._exit(0)
+            except BaseException as e:
+                print('ISOLATED SOCKET ACCEPTANCE FAILED:',type(e).__name__,str(e),file=sys.stderr,flush=True)
+                os._exit(1)
+        listener.settimeout(10)
+        try:
+            conn,_=listener.accept()
+            svc.serve(conn)
+        finally:
+            _,status=os.waitpid(pid,0)
+        assert os.waitstatus_to_exitcode(status)==0
+    print('ISOLATED SOCKET RPC START / SWITCH A-B-A-B / REJECTED REPLACEMENT / STOP PASS')
+
 def main():
     if os.geteuid()!=0 or any(os.stat(f'/proc/self/ns/{kind}').st_ino==os.stat(f'/proc/1/ns/{kind}').st_ino for kind in ('net','mnt')):
         raise SystemExit('REFUSED: root private network and mount namespaces required')
     if not stat.S_ISCHR(Path('/dev/net/tun').stat().st_mode):
         raise SystemExit('TUN device unavailable on CI runner')
+    # Match the actual packaged service capability set, not unrestricted root.
+    capability_bits={'CAP_CHOWN':0,'CAP_DAC_OVERRIDE':1,'CAP_KILL':5,'CAP_SETGID':6,
+                     'CAP_SETUID':7,'CAP_NET_ADMIN':12,'CAP_NET_RAW':13}
+    service=Path(__file__).with_name('vcc-client.service').read_text()
+    listed=next(line.split('=',1)[1].split() for line in service.splitlines() if line.startswith('CapabilityBoundingSet='))
+    expected=sum(1<<capability_bits[x] for x in listed)
+    proc=dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line)
+    assert 'CAP_KILL' not in listed
+    assert int(proc['CapBnd'],16)==expected and int(proc['CapEff'],16)==expected
+    assert proc['NoNewPrivs'].strip()=='1'
+    print('PACKAGED SERVICE CAPABILITY RESTRICTIONS / NO NEW PRIVILEGES PASS')
+    from check_signal_capability import main as signal_acceptance
+    signal_acceptance()
     # Fresh network namespace: fake underlay, no veth/physical uplink.
     ip('link','set','lo','up')
     ip('link','add','smoke0','type','dummy')
@@ -86,6 +149,10 @@ def main():
                 finally:
                     session.stop()
                 clean()
+                socket_acceptance(base,config,second,peer)
+                assert not svc.JOURNAL.exists()
+                assert svc.route_fingerprint()==baseline
+                assert not any(l['ifname'].startswith('vcc') for l in svc.ji('link','show'))
     finally:
         os.umask(previous)
     print('ISOLATED LIVE LINUX TUN / UNPRIVILEGED XRAY / UMASK 0077 / PROFILE A-B-A / FAILED REPLACEMENT / CLEANUP PASS')

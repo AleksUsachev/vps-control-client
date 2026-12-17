@@ -22,6 +22,8 @@ ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# The dedicated Xray worker is signalled under its own UID through a pidfd.
+# No CAP_KILL: retain the original narrow capability boundary.
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE
 ReadWritePaths=/run/vcc-client
 # /dev/net/tun must remain available. No persistent firewall rules or sysctl writes.

@@ -9,6 +9,7 @@ abstract class DesktopBackend {
   Future<void> initialize();
   Future<bool> requestPermission();
   Future<String> start(String name,String config);
+  Future<String> switchProfile(String name,String config);
   Future<void> stop();
   Future<String> version();
   Future<String> snapshot();
@@ -45,6 +46,11 @@ class WindowsBackend implements DesktopBackend {
     final r=await core.startVlessWithReport(remark:name,config:config,proxyOnly:false);
     return 'PREPARE: ${r.scope.name} · CORE: ${r.coreCheck.name}';
   }
+  @override Future<String> switchProfile(String name,String config)async{
+    await stop();
+    if(!await idleConfirmed())throw StateError('cleanup unconfirmed');
+    return start(name,config);
+  }
   @override Future<void> stop()async{
     clean=false;stopping=true;
     try{
@@ -66,21 +72,26 @@ class WindowsBackend implements DesktopBackend {
 
 class LinuxBackend implements DesktopBackend {
   final void Function(VlessStatus) onStatus;
-  LinuxBackend(this.onStatus);
+  LinuxBackend(this.onStatus,{String address='/run/vcc-client.sock',Duration heartbeat=const Duration(seconds:1)})
+      :_address=address,_heartbeat=heartbeat;
   Socket? _socket;
   StreamSubscription<String>? _stream;
   final _pending=<int,Completer<Map<String,dynamic>>>{};
   Timer? _timer;
-  bool _polling=false,_closing=false,_opening=false;
+  bool _closing=false,_opening=false;
+  Future<void>? _pollTask;
+  Future<void> _mutationTail=Future<void>.value();
+  int _mutations=0;
   int _id=0;
   bool _clean=false;
   String _diagnostic='SERVICE_UNAVAILABLE';
-  static const _address='/run/vcc-client.sock';
+  final String _address;
+  final Duration _heartbeat;
   @override Future<void> initialize()async{
     await _connect();
     await _rpc('status');
     _timer?.cancel();
-    _timer=Timer.periodic(const Duration(seconds:1),(_)=>unawaited(_poll()));
+    _timer=Timer.periodic(_heartbeat,(_)=>_schedulePoll());
   }
   Future<void> _connect()async {
     if(_socket!=null)return;
@@ -112,7 +123,10 @@ class LinuxBackend implements DesktopBackend {
     _pending[id]=c;
     try{
       s.writeln(jsonEncode({'id':id,'op':op,if(config!=null)'config':config}));
-      final response=await c.future.timeout(Duration(seconds:op=='start'?40:8));
+      // A stop can wait for scoped network cleanup and both native workers.
+      // A replacement includes stop + start; neither uses the heartbeat budget.
+      final seconds=op=='switch'?75:op=='start'?45:op=='stop'?35:10;
+      final response=await c.future.timeout(Duration(seconds:seconds));
       final report=response['result'];
       if(report is! Map<String,dynamic>)throw const FormatException('native reply');
       _apply(report);
@@ -121,7 +135,11 @@ class LinuxBackend implements DesktopBackend {
       return report;
     }on TimeoutException{
       // Closing the lease forces the service to tear down, including a late start.
-      _lost(s);rethrow;
+      _lost(s);
+      throw PlatformException(code:'${op.toUpperCase()}_RPC_TIMEOUT');
+    }catch(_){
+      if(_socket!=s)throw PlatformException(code:'SERVICE_DISCONNECTED');
+      rethrow;
     }finally{_pending.remove(id);}
   }
   void _apply(Map<String,dynamic> r){
@@ -133,21 +151,48 @@ class LinuxBackend implements DesktopBackend {
     onStatus(VlessStatus(state:const ['CONNECTED','CONNECTING','DISCONNECTING','DISCONNECTED'].contains(state)?state as String:'UNKNOWN',
       duration:n('duration'),download:n('download'),upload:n('upload'),downloadSpeed:n('downloadSpeed'),uploadSpeed:n('uploadSpeed')));
   }
+  void _schedulePoll(){
+    if(_closing||_mutations>0||_pollTask!=null||_pending.isNotEmpty||_opening)return;
+    final task=_poll();
+    _pollTask=task;
+    unawaited(task.whenComplete((){_pollTask=null;}));
+  }
   Future<void> _poll()async{
-    if(_closing||_polling||_pending.isNotEmpty||_opening)return;
-    _polling=true;
     try{await _rpc('status');}
     catch(_){_clean=false;onStatus(VlessStatus(state:'UNKNOWN'));}
-    finally{_polling=false;}
   }
-  @override Future<bool> requestPermission()async=>_socket!=null;
-  @override Future<String> start(String name,String config)async{
+  // Serialize control operations and drain a heartbeat already sent before a
+  // mutation. A short status deadline must never close a socket mid-switch.
+  Future<T> _mutate<T>(Future<T> Function() action){
+    _mutations++;
+    final result=_mutationTail.then<T>((_)async{
+      final poll=_pollTask;
+      if(poll!=null)await poll;
+      if(_closing)throw StateError('closed');
+      return action();
+    });
+    _mutationTail=result.then<void>((_) {},onError:(Object _,StackTrace __){});
+    return result.whenComplete((){_mutations--;});
+  }
+  @override Future<bool> requestPermission()async{
+    try{
+      final poll=_pollTask;if(poll!=null)await poll;
+      await _connect();return _socket!=null;
+    }catch(_){return false;}
+  }
+  Future<String> _connectProfile(String op,String config)=>_mutate(()async{
     _clean=false;
     onStatus(VlessStatus(state:'CONNECTING'));
-    await _rpc('start',config:jsonDecode(config));
+    final report=await _rpc(op,config:jsonDecode(config));
+    if(report['state']!='CONNECTED')throw PlatformException(code:linuxNativeFailureCode(report['diagnostic']));
     return _diagnostic;
-  }
-  @override Future<void> stop()async{await _rpc('stop');if(!_clean)throw StateError('cleanup unconfirmed');}
+  });
+  @override Future<String> start(String name,String config)=>_connectProfile('start',config);
+  @override Future<String> switchProfile(String name,String config)=>_connectProfile('switch',config);
+  @override Future<void> stop()=>_mutate(()async{
+    await _rpc('stop');
+    if(!_clean)throw PlatformException(code:'RECOVERY_REQUIRED');
+  });
   @override Future<String> version()async=>'26.11.9 · TUN';
   @override Future<String> snapshot()async=>_diagnostic;
   @override Future<bool> idleConfirmed()async=>_clean;

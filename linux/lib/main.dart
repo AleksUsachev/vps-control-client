@@ -12,7 +12,6 @@ import 'desktop_backend.dart';
 import 'desktop_qr.dart';
 import 'profiles.dart';
 import 'profile_store.dart';
-import 'profile_switch.dart';
 import 'profile_presentation.dart';
 import 'exit_country.dart';
 import 'runtime_diagnostics.dart';
@@ -21,7 +20,8 @@ import 'cloud_control.dart';
 import 'localization.dart';
 import 'vcc_ui.dart';
 
-const appVersion='1.0.11';
+const appVersion='1.0.12';
+const appBuild=71;
 Future<void> main(List<String> args)async{
   WidgetsFlutterBinding.ensureInitialized();
   // Only the installed Windows launcher invokes the same native stop path
@@ -42,13 +42,17 @@ Future<void> main(List<String> args)async{
 }
 
 class Home extends StatefulWidget {
-  const Home({super.key});
+  // Injectable adapters allow widget tests to exercise the real click path
+  // without a desktop session, secure keyring or external network.
+  final DesktopBackend Function(void Function(VlessStatus))? backendFactory;
+  final SecureStore? secureStore;
+  final bool desktopIntegrations;
+  const Home({super.key,this.backendFactory,this.secureStore,this.desktopIntegrations=true});
   @override State<Home> createState()=>_HomeState();
 }
 class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,TrayListener {
   final store=ProfileStore();
-  final profileSwitch=ProfileSwitch();
-  final secure=const DesktopSecureStore();
+  late final SecureStore secure=widget.secureStore??const DesktopSecureStore();
   final portals=<int,Uri>{};
   final names=<int,String>{};
   final suppressed=<Uri>{};
@@ -84,9 +88,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    core=createDesktopBackend(onNativeStatus);
-    windowManager.addListener(this);
-    trayManager.addListener(this);
+    core=(widget.backendFactory??createDesktopBackend)(onNativeStatus);
+    if(widget.desktopIntegrations){windowManager.addListener(this);trayManager.addListener(this);}
     unawaited(loadLibrary());
     unawaited(initVpn());
     updateTray();
@@ -94,11 +97,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
   @override void dispose(){
     exitGeneration++;for(final client in probeClients)client.close(force:true);probeClients.clear();
     exits.dispose();traffic.dispose();
-    windowManager.removeListener(this);trayManager.removeListener(this);
+    if(widget.desktopIntegrations){windowManager.removeListener(this);trayManager.removeListener(this);}
     unawaited(core.dispose());
     WidgetsBinding.instance.removeObserver(this);super.dispose();
   }
   void updateTray(){
+    if(!widget.desktopIntegrations)return;
     final state=switching?'working':recovery?'recovery':connected?'online':working?'working':'offline';
     final lang=vccEnglish.value;
     trayQueue=trayQueue.then((_)async{
@@ -201,6 +205,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     if(exits.value.containsKey(id))exits.value=Map.of(exits.value)..remove(id);
   }
   void maybeProbeExit(){
+    if(!widget.desktopIntegrations)return;
     final id=activeProfile;
     if(!connected||id==null||queriedProfile==id)return;
     queriedProfile=id;exitDiagnostic='pending';
@@ -311,33 +316,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     final target=matches.first;
     if(idle){setState(()=>store.select(id));unawaited(saveLibrary());return;}
 
-    // One operation owns both phases; don't allow other taps, power or imports
-    // between confirmed stop and start. Keep the old selection until cleanup.
+    // Single native transaction on the existing local service lease.
     operationRevision++;
     setState((){busy=true;switching=true;notice='';diagnostic='';});updateTray();
-    try{
-      await profileSwitch.run(
-        stop:()async{
-          final stopped=await stopAndConfirm();
-          return stopped&&await confirmedOwnedIdle();
-        },
-        mayContinue:()=>mounted&&!quitting,
-        start:()async{
-          if(!observed||status.connectionState!=VlessConnectionState.disconnected||nativeStopPending||startPending)throw StateError('switch state changed');
-          setState((){recovery=false;store.select(target.id);});
-          unawaited(saveLibrary());
-          await startProfile(target);
-        },
-      );
-    }catch(e){
-      final info=await failureDiagnostic(e,'SWITCH_STOP');
-      final clean=await confirmedOwnedIdle();
-      if(mounted)setState((){
-        diagnostic=info;
-        recovery=!(clean&&observed&&status.connectionState==VlessConnectionState.disconnected&&!nativeStopPending);
-        notice=localized('Не удалось переключить профиль','Could not switch profile');
-      });
-    }finally{
+    try{await startProfile(target,replacing:true);}
+    finally{
       if(mounted)setState((){busy=false;switching=false;});
       updateTray();
     }
@@ -515,7 +498,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     // A native stop can also settle late. Keep the start gate closed until
     // this invocation actually finishes, even when the UI timeout elapses.
     operation.then<void>((_){if(mounted)setState(()=>nativeStopInFlight--);else nativeStopInFlight--;},onError:(Object _,StackTrace __){if(mounted)setState(()=>nativeStopInFlight--);else nativeStopInFlight--;});
-    await operation.timeout(const Duration(seconds:15));
+    await operation.timeout(const Duration(seconds:45));
     if(await waitState(VlessConnectionState.disconnected,const Duration(seconds:5)))return true;
     final revision=statusRevision;
     if(await confirmedOwnedIdle()&&mounted&&revision==statusRevision){
@@ -544,22 +527,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     finally{if(mounted)setState(()=>busy=false);updateTray();}
   }
   // Common start path. The power or profile-switch operation owns busy.
-  Future<void> startProfile(SavedProfile profile)async{
+  Future<void> startProfile(SavedProfile profile,{bool replacing=false})async{
     var stage='PERMISSION';var dispatched=false;
     try{
       // Native start performs preparation/validation once. No external IP,
       // DNS, IPv6 or HTTP readiness probe gates this user action.
-      if(!await core.requestPermission()){showNotice(localized('Разрешение VPN не предоставлено','VPN permission was not granted'));return;}
+      if(!await core.requestPermission())throw PlatformException(code:'SERVICE_DISCONNECTED');
       if(!mounted||quitting)return;
-      if(!observed||status.connectionState!=VlessConnectionState.disconnected)throw StateError('state changed');
-      stage='START';dispatched=true;observed=false;startPending=true;
+      if(!replacing&&(!observed||status.connectionState!=VlessConnectionState.disconnected))throw StateError('state changed');
+      stage=replacing?'SWITCH':'START';dispatched=true;observed=false;startPending=true;
       invalidateExitProbe();
-      setState((){activeProfile=profile.id;clearExit(profile.id);});
-      final start=core.start(name(profile),profile.profile.config);
+      setState((){if(replacing)store.select(profile.id);activeProfile=profile.id;clearExit(profile.id);});
+      if(replacing)unawaited(saveLibrary());
+      final start=replacing?core.switchProfile(name(profile),profile.profile.config):core.start(name(profile),profile.profile.config);
       // A timeout does not cancel the native operation. Block a second start
       // until the first settles; clean up a late completion as well.
       try{
-        final report=await start.timeout(const Duration(seconds:45));
+        final report=await start.timeout(Duration(seconds:replacing?90:55));
         startPending=false;
         if(mounted)setState(()=>diagnostic=report);
       }on TimeoutException{
@@ -575,11 +559,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
         maybeProbeExit();
       }
     }catch(e){
+      // Capture the original failure BEFORE cleanup overwrites the snapshot.
+      final info=await failureDiagnostic(e,stage);
       if(dispatched&&!startPending){
         try{final stopped=await stopAndConfirm();if(mounted)setState(()=>recovery=!stopped);}catch(_){if(mounted)setState(()=>recovery=!(observed&&status.connectionState==VlessConnectionState.disconnected));}
       }
-      final info=await failureDiagnostic(e,stage);
-      if(mounted)setState((){diagnostic=info;notice=localized('Не удалось подключить VPN','Could not connect VPN');});
+      if(mounted)setState((){diagnostic=info;notice=replacing?localized('Не удалось переключить профиль','Could not switch profile'):localized('Не удалось подключить VPN','Could not connect VPN');});
     }
   }
   Future<void> finishLateStart()async{
@@ -604,7 +589,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     try{extra=filteredSupportSnapshot(await core.snapshot().timeout(const Duration(seconds:4)));}catch(_){}
     final domainHealth=await domainResult;
     if(!mounted)return;
-    final report=['VPS Control Client $appVersion (69)','Xray $coreVersion','NATIVE: ${observed?status.connectionState.name:"unknown"}','EXIT COUNTRY: $exitDiagnostic','ROUTING: Xray profile / ${Platform.isWindows?"Wintun":"Linux TUN"}','DOMAIN PROBE: $domainHealth',Platform.isWindows?'WFP: native session protection':'FAIL OPEN: stop / lease expiry / network change',if(diagnostic.isNotEmpty)diagnostic,if(extra.isNotEmpty)extra].join('\n');
+    final report=['VPS Control Client $appVersion ($appBuild)','Xray $coreVersion','NATIVE: ${observed?status.connectionState.name:"unknown"}','EXIT COUNTRY: $exitDiagnostic','ROUTING: Xray profile / ${Platform.isWindows?"Wintun":"Linux TUN"}','DOMAIN PROBE: $domainHealth',Platform.isWindows?'WFP: native session protection':'FAIL OPEN: stop / lease expiry / network change',if(diagnostic.isNotEmpty)diagnostic,if(extra.isNotEmpty)extra].join('\n');
     await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const VccText('Диагностика'),content:SingleChildScrollView(child:SelectableText(report)),actions:[TextButton.icon(onPressed:()=>Clipboard.setData(ClipboardData(text:report)),icon:const Icon(Icons.copy),label:const VccText('Копировать')),TextButton(onPressed:()=>Navigator.pop(c),child:const VccText('Закрыть'))]));
   }
   Future<void> settings()async{
@@ -617,7 +602,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
         const Divider(height:28),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.shield_outlined),title:Text(localized('Защита сети','Network protection')),subtitle:Text(Platform.isWindows?localized('Системная защита Windows','Windows session protection'):localized('Без постоянной блокировки сети','No persistent network block')),trailing:const Icon(Icons.chevron_right),onTap:openVpnSettings),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.info_outline),title:const VccText('Диагностика'),onTap:(){Navigator.pop(c);unawaited(diagnostics());}),
-        const Text('VPS Control Client $appVersion · 69',style:TextStyle(color:muted,fontSize:12)),
+        const Text('VPS Control Client $appVersion · $appBuild',style:TextStyle(color:muted,fontSize:12)),
       ])))));
     }finally{settingsOpen=false;}
   }

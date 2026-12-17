@@ -45,7 +45,8 @@ jobs:
           # reflects the NEW network namespace, not the runner's underlay.
           sudo unshare --net --mount --propagation private -- bash -euc '
             mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /sys
-            exec python3 -B "$1" "$2"
+            caps=$(sed -n "s/^CapabilityBoundingSet=//p" native/linux/vcc-client.service | tr "[:upper:]" "[:lower:]" | sed "s/cap_//g; s/ /,+/g; s/^/-all,+/")
+            exec setpriv --no-new-privs --bounding-set="$caps" -- python3 -B "$1" "$2"
           ' _ native/linux/check_isolated_session.py "$runtime/runtime"
       - name: Flutter SDK
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
@@ -60,18 +61,18 @@ jobs:
           flutter --version
           flutter doctor -v || true
           bash BUILD_LINUX.sh
-          test -s dist/VPS-Control-Client-1.0.11-Linux-amd64.deb
-          (cd dist && sha256sum VPS-Control-Client-1.0.11-Linux-amd64.deb > SHA256SUMS.txt)
+          test -s dist/VPS-Control-Client-1.0.12-Linux-amd64.deb
+          (cd dist && sha256sum VPS-Control-Client-1.0.12-Linux-amd64.deb > SHA256SUMS.txt)
           cp work/linux-*/app/pubspec.lock dist/pubspec.lock
           cp work/linux-*/runtime/runtime-manifest.json dist/runtime-manifest.json
-          dpkg-deb --info dist/VPS-Control-Client-1.0.11-Linux-amd64.deb
+          dpkg-deb --info dist/VPS-Control-Client-1.0.12-Linux-amd64.deb
       - name: Upload unsigned test artifact
         if: github.event_name == 'push' || inputs.upload_artifacts == true
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: VPS-Control-Client-Linux-amd64-Build70
+          name: VPS-Control-Client-Linux-amd64-Build71
           path: |
-            linux/dist/VPS-Control-Client-1.0.11-Linux-amd64.deb
+            linux/dist/VPS-Control-Client-1.0.12-Linux-amd64.deb
             linux/dist/SHA256SUMS.txt
             linux/dist/pubspec.lock
             linux/dist/runtime-manifest.json

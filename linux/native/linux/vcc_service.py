@@ -283,9 +283,45 @@ def verify_socks(port,user,password):
         s.sendall(bytes([1,len(u)])+u+bytes([len(p)])+p)
         need(read_exact(s,2)==b'\x01\x00','SOCKS_AUTH_FAILED')
 
+def worker_signal_supported():
+    # pidfd is a stable reference to a Linux process, unlike a reusable PID.
+    need(hasattr(os,'pidfd_open') and hasattr(signal,'pidfd_send_signal'),'WORKER_SIGNAL_UNAVAILABLE')
+    try:
+        fd=os.pidfd_open(os.getpid())
+        os.close(fd)
+    except OSError:raise Failure('WORKER_SIGNAL_UNAVAILABLE')
+
+def signal_owned_worker(process,sig,identity=None):
+    need(sig in (signal.SIGTERM,signal.SIGKILL),'WORKER_SIGNAL_FAILED')
+    if process.poll() is not None:return
+    if identity is None:
+        # Root-owned sing-box is the service's own same-UID child.
+        process.send_signal(sig)
+        return
+    uid,gid=identity
+    need(uid>0 and gid>=0,'INVALID_WORKER_ACCOUNT')
+    try:fd=os.pidfd_open(process.pid)
+    except ProcessLookupError:
+        if process.poll() is not None:return
+        raise Failure('WORKER_SIGNAL_FAILED')
+    try:
+        # Only the inherited pidfd and a fixed TERM/KILL enum reach this
+        # short-lived helper; its UID is the same dedicated UID as Xray.
+        # No CAP_KILL, no shell, and no lookup of arbitrary external PIDs.
+        helper="""import signal,sys
+try: signal.pidfd_send_signal(int(sys.argv[1]),int(sys.argv[2]))
+except ProcessLookupError: pass
+"""
+        result=subprocess.run([sys.executable,'-I','-B','-c',helper,str(fd),str(int(sig))],
+            user=uid,group=gid,extra_groups=[],pass_fds=(fd,),
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+            timeout=5,env={'PATH':'/usr/sbin:/usr/bin','LANG':'C'})
+        need(result.returncode==0 or process.poll() is not None,'WORKER_SIGNAL_FAILED')
+    finally:os.close(fd)
+
 class Session:
     def __init__(self):
-        self.parts=[];self.directory=None;self.iface=None;self.started=0;self.underlay=None
+        self.parts=[];self.worker_identities={};self.directory=None;self.iface=None;self.started=0;self.underlay=None
         self.code='IDLE';self.state='disconnected';self.total=(0,0);self.last=None
         self.initial=(0,0);self.proof=None;self.next_policy_check=0
     def spawn(self,args,uid=None,gid=None):
@@ -293,7 +329,9 @@ class Session:
         if uid is not None: opts=dict(user=uid,group=gid,extra_groups=[])
         p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                            cwd=self.directory,env={'PATH':'/usr/sbin:/usr/bin','LANG':'C','XRAY_LOCATION_ASSET':str(Path(XRAY).parent)},**opts)
-        self.parts.append(p);return p
+        self.parts.append(p)
+        if uid is not None:self.worker_identities[p]=(uid,gid)
+        return p
     def validate_worker(self,args,uid=None,gid=None,code='CONFIG_REJECTED'):
         opts={} if uid is None else dict(user=uid,group=gid,extra_groups=[])
         p=subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,cwd=self.directory,
@@ -303,6 +341,7 @@ class Session:
         need(self.state=='disconnected','BUSY')
         self.state='connecting';self.code='STARTING';stage='ADMISSION'
         try:
+            worker_signal_supported()
             account=pwd.getpwnam('vcc-xray')
             uid,gid=account.pw_uid,account.pw_gid
             need(uid>0 and uid!=peer_uid,'INVALID_WORKER_ACCOUNT')
@@ -402,6 +441,16 @@ class Session:
             print(f'VCC_START_FAILURE stage={stage} code={code}',file=sys.stderr,flush=True)
             self.stop(code)
             raise Failure(code)
+    def replace(self,profile,peer_uid,alive=lambda:True):
+        # Same authenticated socket/session. No intermediate reply or new
+        # lease between stop and start. Never stack or bypass failed cleanup.
+        need(self.state in ('connected','disconnected'),'RECOVERY_REQUIRED')
+        if self.state=='connected':
+            self.stop('SWITCHING')
+        need(self.state=='disconnected' and not JOURNAL.exists(),'RECOVERY_REQUIRED')
+        need(alive() and not STOP,'LEASE_LOST')
+        self.next_policy_check=0
+        self.start(profile,peer_uid,alive)
     def read_counts(self):
         base=Path('/sys/class/net',self.iface,'statistics')
         return (int((base/'rx_bytes').read_text()),int((base/'tx_bytes').read_text()))
@@ -410,11 +459,12 @@ class Session:
         # Release routing/DNS first, then terminate only our own subprocesses.
         clean=cleanup()
         for p in reversed(self.parts):
-            if p.poll() is None:p.terminate()
+            signal_owned_worker(p,signal.SIGTERM,self.worker_identities.get(p))
         for p in reversed(self.parts):
             try:p.wait(timeout=4)
-            except subprocess.TimeoutExpired:p.kill();p.wait(timeout=2)
-        self.parts=[]
+            except subprocess.TimeoutExpired:
+                signal_owned_worker(p,signal.SIGKILL,self.worker_identities.get(p));p.wait(timeout=2)
+        self.parts=[];self.worker_identities.clear()
         if self.proof:self.proof.close();self.proof=None
         if self.directory: shutil.rmtree(self.directory,ignore_errors=True)
         self.directory=None
@@ -482,14 +532,21 @@ def serve(conn):
                     elif op=='start':
                         if not session.state=='disconnected':raise Failure('BUSY')
                         session.start(req.get('config'),peer,alive)
-                    elif op=='stop':session.stop()
+                    elif op=='switch':
+                        session.replace(req.get('config'),peer,alive)
+                    elif op=='stop':
+                        session.stop()
+                        need(session.state=='disconnected','RECOVERY_REQUIRED')
                     else:raise Failure('UNKNOWN_REQUEST')
                     send(conn,id,session.report())
                 except Failure as e:send(conn,id,session.report(),str(e))
                 last=now()
-    except Exception:
-        pass # Never print config, URLs, credentials or raw exception messages.
-    finally:session.stop();conn.close()
+    except Exception as e:
+        # Fixed code only: no configuration or raw exception messages.
+        print(f'VCC_CONTROL_FAILURE code={safe_failure_code(e)}',file=sys.stderr,flush=True)
+    finally:
+        try:session.stop()
+        finally:conn.close()
 
 def signal_stop(*_):
     global STOP
@@ -511,4 +568,6 @@ def main():
 
 if __name__=='__main__':
     try:sys.exit(main())
-    except Exception:sys.exit(1)
+    except Exception as e:
+        print(f'VCC_SERVICE_FAILURE code={safe_failure_code(e)}',file=sys.stderr,flush=True)
+        sys.exit(1)
