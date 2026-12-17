@@ -448,6 +448,7 @@ const _english=<String,String>{
   "ПЕРЕКЛЮЧЕНИЕ": "SWITCHING",
   "ОТКЛЮЧЕНИЕ": "DISCONNECTING",
   "ПОДКЛЮЧЕНИЕ": "CONNECTING",
+  "СМЕНА ПРОФИЛЯ": "SWITCHING PROFILE",
   "Действия профиля": "Profile actions",
   "Неизвестная операция кабинета.": "Unknown account operation.",
   "Некорректная сессия.": "Invalid session.",

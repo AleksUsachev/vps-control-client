@@ -7,7 +7,7 @@ RELEASES=[
  ('SagerNet/sing-box','v1.14.6','sing-box-1.14.6-linux-amd64.tar.gz','sing-box'),
 ]
 def get(url,limit):
-    with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'VPS-Control-Client-build/1.0.10'}),timeout=120) as r:
+    with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'VPS-Control-Client-build/1.0.11'}),timeout=120) as r:
         if not r.geturl().startswith('https://'):raise RuntimeError('HTTPS required')
         data=r.read(limit+1)
         if len(data)>limit:raise RuntimeError('download too large')

@@ -12,6 +12,7 @@ import 'desktop_backend.dart';
 import 'desktop_qr.dart';
 import 'profiles.dart';
 import 'profile_store.dart';
+import 'profile_switch.dart';
 import 'profile_presentation.dart';
 import 'exit_country.dart';
 import 'runtime_diagnostics.dart';
@@ -20,7 +21,7 @@ import 'cloud_control.dart';
 import 'localization.dart';
 import 'vcc_ui.dart';
 
-const appVersion='1.0.10';
+const appVersion='1.0.11';
 Future<void> main(List<String> args)async{
   WidgetsFlutterBinding.ensureInitialized();
   // Only the installed Windows launcher invokes the same native stop path
@@ -46,6 +47,7 @@ class Home extends StatefulWidget {
 }
 class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,TrayListener {
   final store=ProfileStore();
+  final profileSwitch=ProfileSwitch();
   final secure=const DesktopSecureStore();
   final portals=<int,Uri>{};
   final names=<int,String>{};
@@ -55,7 +57,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
   VlessStatus status=VlessStatus();
   final traffic=ValueNotifier<VlessStatus>(VlessStatus());
   bool ready=false,observed=false,busy=false,recovery=false,libraryLoading=true,libraryWritable=false;
-  bool cloudOpen=false,settingsOpen=false,startPending=false;
+  bool cloudOpen=false,settingsOpen=false,startPending=false,switching=false;
   int nativeStopInFlight=0;
   bool get nativeStopPending=>nativeStopInFlight>0;
   int? activeProfile;
@@ -72,6 +74,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
   bool get connected=>observed&&status.connectionState==VlessConnectionState.connected;
   bool get idle=>ready&&observed&&status.connectionState==VlessConnectionState.disconnected&&!busy&&!startPending&&!nativeStopPending&&!recovery;
   bool get editable=>idle&&libraryWritable&&!libraryLoading;
+  // Selection may replace an active session; profile edits still require idle.
+  bool get canSelectProfile=>!quitting&&ready&&observed&&!busy&&!switching&&!startPending&&!nativeStopPending&&!recovery&&libraryWritable&&!libraryLoading&&(idle||connected);
   bool get canPower=>!quitting&&ready&&!busy&&!startPending&&!nativeStopPending&&(idle?!libraryLoading&&store.selected!=null:observed||!libraryLoading);
   bool cloud(SavedProfile e)=>e.source!=null&&vccSubscription(e.source!)&&e.source!.pathSegments.length==2;
   String name(SavedProfile e)=>names[e.id]??'Профиль ${e.id}';
@@ -95,7 +99,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     WidgetsBinding.instance.removeObserver(this);super.dispose();
   }
   void updateTray(){
-    final state=recovery?'recovery':connected?'online':working?'working':'offline';
+    final state=switching?'working':recovery?'recovery':connected?'online':working?'working':'offline';
     final lang=vccEnglish.value;
     trayQueue=trayQueue.then((_)async{
       if(!mounted)return;
@@ -300,7 +304,44 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     });
     return saveQueue;
   }
-  void choose(int id){if(!editable)return;setState(()=>store.select(id));unawaited(saveLibrary());}
+  Future<void> choose(int id)async{
+    if(!canSelectProfile||id==store.selectedId)return;
+    final matches=store.items.where((e)=>e.id==id);
+    if(matches.isEmpty)return;
+    final target=matches.first;
+    if(idle){setState(()=>store.select(id));unawaited(saveLibrary());return;}
+
+    // One operation owns both phases; don't allow other taps, power or imports
+    // between confirmed stop and start. Keep the old selection until cleanup.
+    operationRevision++;
+    setState((){busy=true;switching=true;notice='';diagnostic='';});updateTray();
+    try{
+      await profileSwitch.run(
+        stop:()async{
+          final stopped=await stopAndConfirm();
+          return stopped&&await confirmedOwnedIdle();
+        },
+        mayContinue:()=>mounted&&!quitting,
+        start:()async{
+          if(!observed||status.connectionState!=VlessConnectionState.disconnected||nativeStopPending||startPending)throw StateError('switch state changed');
+          setState((){recovery=false;store.select(target.id);});
+          unawaited(saveLibrary());
+          await startProfile(target);
+        },
+      );
+    }catch(e){
+      final info=await failureDiagnostic(e,'SWITCH_STOP');
+      final clean=await confirmedOwnedIdle();
+      if(mounted)setState((){
+        diagnostic=info;
+        recovery=!(clean&&observed&&status.connectionState==VlessConnectionState.disconnected&&!nativeStopPending);
+        notice=localized('Не удалось переключить профиль','Could not switch profile');
+      });
+    }finally{
+      if(mounted)setState((){busy=false;switching=false;});
+      updateTray();
+    }
+  }
 
   Future<bool> importText(String text,{bool refresh=false})async{
     if(!editable)return false;
@@ -499,12 +540,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     final profile=store.selected;if(profile==null)return;
     operationRevision++;
     setState((){busy=true;diagnostic='';notice='';});updateTray();
+    try{await startProfile(profile);}
+    finally{if(mounted)setState(()=>busy=false);updateTray();}
+  }
+  // Common start path. The power or profile-switch operation owns busy.
+  Future<void> startProfile(SavedProfile profile)async{
     var stage='PERMISSION';var dispatched=false;
     try{
       // Native start performs preparation/validation once. No external IP,
       // DNS, IPv6 or HTTP readiness probe gates this user action.
       if(!await core.requestPermission()){showNotice(localized('Разрешение VPN не предоставлено','VPN permission was not granted'));return;}
-      if(!mounted)return;
+      if(!mounted||quitting)return;
       if(!observed||status.connectionState!=VlessConnectionState.disconnected)throw StateError('state changed');
       stage='START';dispatched=true;observed=false;startPending=true;
       invalidateExitProbe();
@@ -534,7 +580,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
       }
       final info=await failureDiagnostic(e,stage);
       if(mounted)setState((){diagnostic=info;notice=localized('Не удалось подключить VPN','Could not connect VPN');});
-    }finally{if(mounted)setState(()=>busy=false);updateTray();}
+    }
   }
   Future<void> finishLateStart()async{
     // Do not allow another start while the late operation is being stopped.
@@ -578,7 +624,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
   String speed(int bytes)=>'${(bytes*8/1000000).toStringAsFixed(1)} ${localized("Мбит/с","Mbps")}';
   String size(int bytes)=>'${(bytes/1048576).toStringAsFixed(2)} ${localized("МиБ","MiB")}';
   bool get nativeTransition=>observed&&(status.connectionState==VlessConnectionState.connecting||status.connectionState==VlessConnectionState.disconnecting);
-  bool get working=>(!connected&&(busy||startPending||nativeTransition))||(!observed&&ready);
+  bool get working=>switching||(!connected&&(busy||startPending||nativeTransition))||(!observed&&ready);
   @override Widget build(BuildContext context){
     final selected=store.selected;
     final active=connected;
@@ -589,8 +635,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
       Row(children:[const VccMark(),const SizedBox(width:9),const Expanded(child:VccWordmark()),IconButton(onPressed:settings,icon:const Icon(Icons.settings_outlined,color:muted,size:26))]),
       const SizedBox(height:14),
       VccPanel(child:Column(children:[
-        Row(children:[VccStatus(active:active,working:working,degraded:recovery||!ready||!observed||status.connectionState==VlessConnectionState.unknown,workingLabel:status.connectionState==VlessConnectionState.disconnecting||nativeStopPending?'ОТКЛЮЧЕНИЕ':'ПОДКЛЮЧЕНИЕ'),const Spacer(),ValueListenableBuilder<VlessStatus>(valueListenable:traffic,builder:(_,v,__)=>Text(active?'${v.duration~/3600}'.padLeft(2,'0')+':${(v.duration~/60%60).toString().padLeft(2,'0')}:${(v.duration%60).toString().padLeft(2,'0')}':appVersion,style:const TextStyle(color:muted,fontSize:12)))]),
-        const SizedBox(height:23),VccPower(active:active,working:!active&&(busy||startPending||nativeStopPending||nativeTransition),recovery:recovery,onPressed:canPower?toggle:null),
+        Row(children:[VccStatus(active:active,working:working,degraded:recovery||!ready||!observed||status.connectionState==VlessConnectionState.unknown,workingLabel:switching?'СМЕНА ПРОФИЛЯ':status.connectionState==VlessConnectionState.disconnecting||nativeStopPending?'ОТКЛЮЧЕНИЕ':'ПОДКЛЮЧЕНИЕ'),const Spacer(),ValueListenableBuilder<VlessStatus>(valueListenable:traffic,builder:(_,v,__)=>Text(active?'${v.duration~/3600}'.padLeft(2,'0')+':${(v.duration~/60%60).toString().padLeft(2,'0')}:${(v.duration%60).toString().padLeft(2,'0')}':appVersion,style:const TextStyle(color:muted,fontSize:12)))]),
+        const SizedBox(height:23),VccPower(active:active,working:switching||!active&&(busy||startPending||nativeStopPending||nativeTransition),recovery:recovery,onPressed:canPower?toggle:null),
         const SizedBox(height:22),
         if(shown==null)Text(active?localized('Активный профиль','Active profile'):localized('Выберите профиль','Choose a profile'),style:const TextStyle(fontWeight:FontWeight.w700,fontSize:19))
         else profileName(shown,maxLines:2,textAlign:TextAlign.center,style:const TextStyle(fontWeight:FontWeight.w700,fontSize:19)),
@@ -607,10 +653,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
         VccImportGrid(onPaste:editable?paste:null,onInput:editable?input:null,onFile:editable?file:null,onScan:editable?scan:null),
         if(libraryLoading)const Padding(padding:EdgeInsets.all(16),child:Center(child:CircularProgressIndicator())),
         if(!libraryLoading&&store.items.isEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(localized('Нет профилей','No profiles'),style:const TextStyle(color:muted))),
-        for(final e in store.items)ListTile(contentPadding:EdgeInsets.zero,leading:Icon(e.id==store.selectedId?Icons.radio_button_checked:Icons.radio_button_unchecked,color:e.id==store.selectedId?cyan:muted),title:profileName(e),subtitle:Text(protocolLabel(e.profile.config),maxLines:1,overflow:TextOverflow.ellipsis),onTap:editable?()=>choose(e.id):null,trailing:PopupMenuButton<String>(enabled:!busy,onSelected:(v)async{if(v=='details')await profileDetails(e);if(v=='rename')await editProfile(e);if(v=='delete')await deleteProfile(e);if(v=='refresh')await refresh(e);},itemBuilder:(_)=>[const PopupMenuItem(value:'details',child:VccText('Профиль')),PopupMenuItem(value:'rename',enabled:editable,child:const VccText('Переименовать')),if(e.source!=null)PopupMenuItem(value:'refresh',enabled:editable,child:const VccText('Обновить')),PopupMenuItem(value:'delete',enabled:editable,child:const VccText('Удалить'))])),
+        for(final e in store.items)ListTile(contentPadding:EdgeInsets.zero,leading:Icon(e.id==store.selectedId?Icons.radio_button_checked:Icons.radio_button_unchecked,color:e.id==store.selectedId?cyan:muted),title:profileName(e),subtitle:Text(protocolLabel(e.profile.config),maxLines:1,overflow:TextOverflow.ellipsis),onTap:canSelectProfile&&e.id!=store.selectedId?()=>choose(e.id):null,trailing:PopupMenuButton<String>(enabled:!busy,onSelected:(v)async{if(v=='details')await profileDetails(e);if(v=='rename')await editProfile(e);if(v=='delete')await deleteProfile(e);if(v=='refresh')await refresh(e);},itemBuilder:(_)=>[const PopupMenuItem(value:'details',child:VccText('Профиль')),PopupMenuItem(value:'rename',enabled:editable,child:const VccText('Переименовать')),if(e.source!=null)PopupMenuItem(value:'refresh',enabled:editable,child:const VccText('Обновить')),PopupMenuItem(value:'delete',enabled:editable,child:const VccText('Удалить'))])),
       ])),
       const SizedBox(height:12),
-      CloudControlCard(eligible:selected!=null&&cloud(selected)&&libraryWritable,onOpen:selected!=null&&cloud(selected)?()=>openCloud(selected):null),
+      CloudControlCard(eligible:selected!=null&&cloud(selected)&&libraryWritable,onOpen:!switching&&selected!=null&&cloud(selected)?()=>openCloud(selected):null),
     ]))))));
   }
 }

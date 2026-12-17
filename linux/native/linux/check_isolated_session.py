@@ -2,6 +2,7 @@
 Requires private network AND mount namespaces, with a matching sysfs. All interface, route and NFT operations stay in
 that disposable network namespace. The real Xray worker runs unprivileged.
 """
+import copy
 import os
 import pwd
 import shutil
@@ -54,21 +55,39 @@ def main():
             root=base/'service';root.mkdir(mode=0o700);root.chmod(0o711)
             with patch.object(svc,'ROOT',root),patch.object(svc,'JOURNAL',root/'owned.json'),patch.object(svc,'XRAY',str(runtime/'xray')),patch.object(svc,'SING',str(runtime/'sing-box')),patch.object(svc.pwd,'getpwnam',return_value=worker):
                 session=svc.Session()
-                try:
-                    session.start(config,1000 if worker.pw_uid!=1000 else 1001)
+                peer=1000 if worker.pw_uid!=1000 else 1001
+                second=copy.deepcopy(config)
+                second['outbounds'][0]['settings']['vnext'][0]['users'][0]['id']='00000000-0000-4000-8000-000000000002'
+                second['outbounds'][0]['settings']['vnext'][0]['address']='192.0.2.3'
+                def clean():
+                    assert session.state=='disconnected' and not svc.JOURNAL.exists()
+                    assert svc.route_fingerprint()==baseline
+                    assert not any(l['ifname'].startswith('vcc') for l in svc.ji('link','show'))
+                    assert not session.parts and session.directory is None
+                def start(profile):
+                    session.start(profile,peer)
                     assert session.state=='connected',session.report()['diagnostic']
                     assert session.report()['diagnostic']=='TUN_ROUTES_AND_LOCAL_FORWARDING_CONFIRMED'
                     session.health()
                     assert session.state=='connected',session.report()['diagnostic']
-                    # Directory must still allow traversal by the dedicated worker.
                     assert stat.S_IMODE(session.directory.stat().st_mode)==0o710
+                try:
+                    # Same session/service lease: A -> confirmed teardown -> B -> A.
+                    start(config);old_iface=session.iface
+                    session.stop();clean()
+                    start(second);assert session.iface!=old_iface
+                    session.stop();clean()
+                    # A rejected replacement must still leave the direct network.
+                    try:session.start({},peer)
+                    except svc.Failure:pass
+                    else:raise AssertionError('malformed replacement accepted')
+                    clean()
+                    start(config)
                 finally:
                     session.stop()
-                assert session.state=='disconnected' and not svc.JOURNAL.exists()
-                assert svc.route_fingerprint()==baseline
-                assert not any(l['ifname'].startswith('vcc') for l in svc.ji('link','show'))
+                clean()
     finally:
         os.umask(previous)
-    print('ISOLATED LIVE LINUX TUN / UNPRIVILEGED XRAY / UMASK 0077 / CLEANUP PASS')
+    print('ISOLATED LIVE LINUX TUN / UNPRIVILEGED XRAY / UMASK 0077 / PROFILE A-B-A / FAILED REPLACEMENT / CLEANUP PASS')
 
 if __name__=='__main__':main()

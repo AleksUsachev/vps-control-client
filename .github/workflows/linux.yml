@@ -60,18 +60,18 @@ jobs:
           flutter --version
           flutter doctor -v || true
           bash BUILD_LINUX.sh
-          test -s dist/VPS-Control-Client-1.0.10-Linux-amd64.deb
-          (cd dist && sha256sum VPS-Control-Client-1.0.10-Linux-amd64.deb > SHA256SUMS.txt)
+          test -s dist/VPS-Control-Client-1.0.11-Linux-amd64.deb
+          (cd dist && sha256sum VPS-Control-Client-1.0.11-Linux-amd64.deb > SHA256SUMS.txt)
           cp work/linux-*/app/pubspec.lock dist/pubspec.lock
           cp work/linux-*/runtime/runtime-manifest.json dist/runtime-manifest.json
-          dpkg-deb --info dist/VPS-Control-Client-1.0.10-Linux-amd64.deb
+          dpkg-deb --info dist/VPS-Control-Client-1.0.11-Linux-amd64.deb
       - name: Upload unsigned test artifact
         if: github.event_name == 'push' || inputs.upload_artifacts == true
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: VPS-Control-Client-Linux-amd64-Build69
+          name: VPS-Control-Client-Linux-amd64-Build70
           path: |
-            linux/dist/VPS-Control-Client-1.0.10-Linux-amd64.deb
+            linux/dist/VPS-Control-Client-1.0.11-Linux-amd64.deb
             linux/dist/SHA256SUMS.txt
             linux/dist/pubspec.lock
             linux/dist/runtime-manifest.json

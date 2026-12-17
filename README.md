@@ -19,7 +19,7 @@ are not part of this repository.
 | Platform | Source status | Distribution status |
 |---|---|---|
 | Windows x64 | Initial desktop source, v1.0.9 Build 68 | Experimental; CI and device acceptance pending |
-| Linux amd64 | v1.0.10 Build 69 (first runtime fix) | Experimental; CI and device acceptance pending |
+| Linux amd64 | v1.0.11 Build 70 (active profile switching) | Experimental; CI and device acceptance pending |
 | macOS | Existing client; source publication planned | Separate distribution |
 | Android | Existing client; source publication planned | Separate distribution |
 | iOS | Test client development; source publication planned | Not a public release |

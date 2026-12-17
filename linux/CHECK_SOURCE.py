@@ -27,6 +27,15 @@ class Common(unittest.TestCase):
         self.assertIn('ValueListenableBuilder<VlessStatus>(valueListenable:traffic',s)
         self.assertIn('!quitting&&ready',s)
         self.assertIn('await core.stop', (ROOT/'lib/desktop_backend.dart').read_text())
+    def test_active_profile_switch(self):
+        s=(ROOT/'lib/main.dart').read_text()
+        self.assertIn('onTap:canSelectProfile&&e.id!=store.selectedId',s)
+        self.assertIn('&&(idle||connected)',s)
+        self.assertIn('VccImportGrid(onPaste:editable?paste:null',s)
+        self.assertIn('nativeStopPending||startPending',s)
+        self.assertIn('return stopped&&await confirmedOwnedIdle()',s)
+        self.assertIn('await startProfile(target)',s)
+        self.assertIn('await startProfile(profile)',s)
     def test_no_external_gate(self):
         s=(ROOT/'lib/main.dart').read_text().split('Future<void> toggle()')[1].split('Future<void> finishLateStart()')[0]
         self.assertNotIn('probeTrace',s)
@@ -38,7 +47,7 @@ class Common(unittest.TestCase):
         self.assertNotIn('writeAsString',s)
     def test_platform_source(self):
         s=(ROOT/'pubspec.yaml').read_text()
-        self.assertIn('version: 1.0.10+69',s)
+        self.assertIn('version: 1.0.11+70',s)
         self.assertNotIn('mobile_scanner',s)
         self.assertIn('flutter_vless: 1.1.8+1',s)
     def test_no_bundled_profiles(self):
