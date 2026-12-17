@@ -44,8 +44,8 @@ See the platform-specific instructions:
 - [Windows build](windows/README-RU.md)
 - [Linux build](linux/README-RU.md)
 
-The [Desktop CI workflow](.github/workflows/desktop.yml) builds test EXE and
-DEB installers using pinned Flutter and GitHub Actions versions. It runs on desktop source/workflow changes to main or on manual dispatch.
+The [Windows CI workflow](.github/workflows/desktop.yml) and [Linux CI workflow](.github/workflows/linux.yml) build test EXE and
+DEB installers using pinned Flutter and GitHub Actions versions. Each runs on its platform source/workflow changes to main or on manual dispatch.
 Test artifact upload is enabled by default; it can be disabled on manual runs.
 Installers are downloadable by signed-in GitHub users and are not an official release. No CI job deploys to production or B2.
 

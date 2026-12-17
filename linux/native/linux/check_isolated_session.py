@@ -1,5 +1,5 @@
 """Privileged *CI only* check: isolated network namespace, no real VPN endpoint.
-Requires sudo unshare --net. All interface, route and NFT operations stay in
+Requires private network AND mount namespaces, with a matching sysfs. All interface, route and NFT operations stay in
 that disposable network namespace. The real Xray worker runs unprivileged.
 """
 import os
@@ -17,14 +17,16 @@ def ip(*args):
     subprocess.run([svc.IP,*args],check=True,stdout=subprocess.DEVNULL,timeout=10)
 
 def main():
-    if os.geteuid()!=0 or os.stat('/proc/self/ns/net').st_ino==os.stat('/proc/1/ns/net').st_ino:
-        raise SystemExit('REFUSED: a root isolated network namespace is required')
+    if os.geteuid()!=0 or any(os.stat(f'/proc/self/ns/{kind}').st_ino==os.stat(f'/proc/1/ns/{kind}').st_ino for kind in ('net','mnt')):
+        raise SystemExit('REFUSED: root private network and mount namespaces required')
     if not stat.S_ISCHR(Path('/dev/net/tun').stat().st_mode):
         raise SystemExit('TUN device unavailable on CI runner')
     # Fresh network namespace: fake underlay, no veth/physical uplink.
     ip('link','set','lo','up')
     ip('link','add','smoke0','type','dummy')
     ip('link','set','smoke0','up')
+    if not Path('/sys/class/net/smoke0/statistics').is_dir():
+        raise SystemExit('ISOLATED_SYSFS_MISMATCH: sysfs is not mounted for the test namespace')
     ip('-4','addr','add','192.0.2.2/24','dev','smoke0')
     ip('-4','route','add','default','via','192.0.2.1','dev','smoke0')
     if '-6' in svc.families():

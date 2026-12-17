@@ -13,7 +13,7 @@ Linux amd64 (1.0.10 Build 69, Windows — 1.0.9 Build 68). Исходники ma
 - [Windows: EXE](windows/README-RU.md)
 - [Linux: DEB](linux/README-RU.md)
 
-В разделе Actions выберите **VCC Desktop test builds** и Run workflow.
+В разделе Actions выберите **VCC Windows test builds** или **VCC Linux test builds** и Run workflow.
 Сборка также автоматически запускается после изменения десктопного кода или
 workflow в main. Опция upload_artifacts включена по умолчанию (можно выключить
 при ручном запуске). Тестовые неподписанные установщики доступны для скачивания
