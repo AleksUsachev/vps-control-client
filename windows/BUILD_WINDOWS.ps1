@@ -14,6 +14,10 @@ if ($iscc) { $iscc=$iscc.Source } else { $iscc=Join-Path ${env:ProgramFiles(x86)
 if (!(Test-Path $iscc)) { throw 'Install Inno Setup 6.' }
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path $csc)) { throw 'Install .NET Framework 4.x.' }
+# Use an actual Windows SDK Manifest Tool, not just an XML source check.
+$sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+$mt = Get-ChildItem $sdk -Filter mt.exe -File -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+if (!$mt) { throw 'Windows SDK manifest tool is missing.' }
 Run python -B CHECK_SOURCE.py
 $root=$PSScriptRoot
 $work=Join-Path $root ('work\windows-'+[guid]::NewGuid().ToString('N'))
@@ -34,6 +38,17 @@ try {
     Run flutter build windows --release
     $bundle=Join-Path $work 'build\windows\x64\runner\Release'
     Run $csc /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll "/win32manifest:$root\native\windows\launcher.manifest" "/win32icon:$root\native\windows\app_icon.ico" "/out:$bundle\VPS-Control-Client.exe" "$root\native\windows\Launcher.cs"
+    # Assert privilege elevation survived linking for BOTH executables.
+    foreach ($binary in @('vcc_client.exe','VPS-Control-Client.exe')) {
+        $manifestPath = Join-Path $work "$binary.embedded.manifest"
+        Run $mt "-inputresource:$bundle\$binary;#1" "-out:$manifestPath"
+        [xml]$embedded = Get-Content -Raw -Encoding UTF8 $manifestPath
+        $levels = @($embedded.SelectNodes("//*[local-name()='requestedExecutionLevel']"))
+        if ($levels.Count -ne 1 -or $levels[0].GetAttribute('level') -ne 'requireAdministrator' -or $levels[0].GetAttribute('uiAccess') -ne 'false') {
+            throw "$binary has incorrect embedded UAC manifest"
+        }
+    }
+    Write-Host "WINDOWS EMBEDDED UAC MANIFESTS PASS"
     Run python -B "$root\native\windows\verify.py" $bundle
     Run $iscc "/DAppSource=$bundle" "/DOutputFolder=$dist" "$root\native\windows\installer.iss"
     Get-FileHash -Algorithm SHA256 "$dist\VPS-Control-Client-1.0.13-Windows-x64-Setup.exe"
