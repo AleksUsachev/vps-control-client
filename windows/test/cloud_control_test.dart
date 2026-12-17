@@ -104,7 +104,7 @@ void main(){
  testWidgets('native Cloud Control exposes endpoints and never opens a browser',(tester)async{
   final token=List.filled(43,'a').join();
   await tester.pumpWidget(MaterialApp(theme:vccTheme(),home:CloudControlPage(name:'QA',protocol:'VLESS Reality',topology:'Каскад',entry:'192.0.2.1',exit:'198.51.100.1',country:'SE',isVcc:true,portal:Uri.parse('https://vps-control.cc/client/#$token'),onPortalChanged:(_){})));
-  expect(find.text('Входной IP'),findsOneWidget);expect(find.text('Последний выходной IP'),findsOneWidget);expect(find.text('🇸🇪'),findsOneWidget);
+  expect(find.text('Входной IP'),findsOneWidget);expect(find.text('Последний выходной IP'),findsOneWidget);expect(find.byWidgetPredicate((w)=>w is VccCountryFlag&&w.country=='SE'),findsOneWidget);
   expect(find.text('Открыть защищённый кабинет'),findsNothing);
   expect(find.text('Ссылка привязана · требуется пароль.'),findsOneWidget);
  });
@@ -154,7 +154,7 @@ void main(){
    await tester.pumpWidget(MaterialApp(theme:vccTheme(),home:CloudControlPage(name:'QA',protocol:'VLESS',topology:'Каскад',entry:null,exit:null,country:'FR',isVcc:true,portal:null,subscription:sub,onPortalChanged:changes.add,onEdit:()async{},onRefresh:()async=>CloudRefreshResult.unchanged)));
    expect(find.text('Редактировать\nJSON'),findsOneWidget);
    expect(find.text('Обновить\nподписку'),findsOneWidget);
-   expect(find.text('🇫🇷'),findsOneWidget);
+   expect(find.byWidgetPredicate((w)=>w is VccCountryFlag&&w.country=='FR'),findsOneWidget);
    await tester.tap(find.widgetWithText(OutlinedButton,'Привязать кабинет'));await tester.pumpAndSettle();
    await tester.tap(find.byKey(const ValueKey('portal-binding-paste')));await tester.pumpAndSettle();
    await tester.tap(find.byKey(const ValueKey('portal-binding-submit')));await tester.pumpAndSettle();
