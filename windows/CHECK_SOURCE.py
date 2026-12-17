@@ -130,11 +130,17 @@ class Windows(unittest.TestCase):
             r=Path(td)/'windows/runner';(r/'resources').mkdir(parents=True)
             (r/'Runner.rc').write_text('VALUE "ProductName", "vcc_client"\n')
             (r/'runner.exe.manifest').write_text('<assembly xmlns="urn:schemas-microsoft-com:asm.v1"></assembly>')
+            (r/'CMakeLists.txt').write_text('apply_standard_settings(${BINARY_NAME})\n',encoding='utf-8')
             (r/'main.cpp').write_text('int APIENTRY wWinMain(HINSTANCE x) {\nreturn 0;\n}')
             subprocess.run([sys.executable,'-B',str(WIN/'prepare.py'),td],check=True)
             self.assertIn('CreateMutexW',(r/'main.cpp').read_text(encoding='utf-8'))
             self.assertIn('VPS Control Client',(r/'Runner.rc').read_text(encoding='utf-8'))
-            ET.parse(r/'runner.exe.manifest')
+            manifest=ET.parse(r/'runner.exe.manifest')
+            levels=[e for e in manifest.iter() if e.tag.endswith('}requestedExecutionLevel')]
+            self.assertEqual(len(levels),1)
+            self.assertEqual(levels[0].get('level'),'requireAdministrator')
+            self.assertEqual(levels[0].get('uiAccess'),'false')
+            self.assertIn('target_link_options(${BINARY_NAME} PRIVATE "/MANIFESTUAC:NO")',(r/'CMakeLists.txt').read_text(encoding='utf-8'))
     def test_installer(self):
         s=(WIN/'installer.iss').read_text(encoding='utf-8')
         self.assertIn('AppMutex=',s);self.assertIn('InitializeUninstall()',s)
