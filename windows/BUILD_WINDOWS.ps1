@@ -37,7 +37,9 @@ try {
     Run flutter test
     Run flutter build windows --release
     $bundle=Join-Path $work 'build\windows\x64\runner\Release'
-    Run $csc /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll "/win32manifest:$root\native\windows\launcher.manifest" "/win32icon:$root\native\windows\app_icon.ico" "/out:$bundle\VPS-Control-Client.exe" "$root\native\windows\Launcher.cs"
+    Run $csc /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll "/win32manifest:$root\native\windows\launcher.manifest" "/win32icon:$root\native\windows\app_icon.ico" "/out:$bundle\VPS-Control-Client.exe" "$root\native\windows\Launcher.cs" "$root\native\windows\Startup.cs"
+    Run $csc /nologo /target:exe /platform:x64 /reference:Microsoft.CSharp.dll "/out:$work\startup-definition-test.exe" "$root\native\windows\Startup.cs" "$root\native\windows\StartupTest.cs"
+    Run "$work\startup-definition-test.exe"
     # Assert privilege elevation survived linking for BOTH executables.
     foreach ($binary in @('vcc_client.exe','VPS-Control-Client.exe')) {
         $manifestPath = Join-Path $work "$binary.embedded.manifest"
@@ -51,5 +53,5 @@ try {
     Write-Host "WINDOWS EMBEDDED UAC MANIFESTS PASS"
     Run python -B "$root\native\windows\verify.py" $bundle
     Run $iscc "/DAppSource=$bundle" "/DOutputFolder=$dist" "$root\native\windows\installer.iss"
-    Get-FileHash -Algorithm SHA256 "$dist\VPS-Control-Client-1.0.13-Windows-x64-Setup.exe"
+    Get-FileHash -Algorithm SHA256 "$dist\VPS-Control-Client-1.0.14-Windows-x64-Setup.exe"
 } finally { Pop-Location }

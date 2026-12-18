@@ -7,7 +7,7 @@
 [Setup]
 AppId={{667BBBC5-3C77-4F4C-9669-E2E3A725B603}
 AppName=VPS Control Client
-AppVersion=1.0.13
+AppVersion=1.0.14
 DefaultDirName={autopf}\VPS Control Client
 DisableDirPage=yes
 DefaultGroupName=VPS Control Client
@@ -17,7 +17,7 @@ PrivilegesRequired=admin
 AppMutex=Global\VCCDesktopLauncher1,Global\VCCDesktopRunner1
 UninstallDisplayIcon={app}\VPS-Control-Client.exe
 OutputDir={#OutputFolder}
-OutputBaseFilename=VPS-Control-Client-1.0.13-Windows-x64-Setup
+OutputBaseFilename=VPS-Control-Client-1.0.14-Windows-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -32,5 +32,10 @@ function InitializeUninstall(): Boolean;
 var ResultCode: Integer;
 begin
   Result := Exec(ExpandConstant('{app}\VPS-Control-Client.exe'), '--recover-only', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+  if Result then begin
+    Result := Exec(ExpandConstant('{app}\VPS-Control-Client.exe'), '--autostart-uninstall', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+    if not Result then MsgBox('VPS Control Client startup task cleanup could not be confirmed. Retry uninstall.', mbError, MB_OK);
+    exit;
+  end;
   if not Result then MsgBox('VPN cleanup could not be confirmed. Close VPS Control Client and retry Recovery before uninstalling.', mbError, MB_OK);
 end;

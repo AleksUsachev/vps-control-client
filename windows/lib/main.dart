@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:window_manager/window_manager.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'desktop_backend.dart';
+import 'desktop_preferences.dart';
 import 'desktop_qr.dart';
 import 'profiles.dart';
 import 'profile_store.dart';
@@ -20,7 +21,7 @@ import 'cloud_control.dart';
 import 'localization.dart';
 import 'vcc_ui.dart';
 
-const appVersion='1.0.13';
+const appVersion='1.0.14';
 Future<void> main(List<String> args)async{
   WidgetsFlutterBinding.ensureInitialized();
   // Only the installed Windows launcher invokes the same native stop path
@@ -47,6 +48,12 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,TrayListener {
   final store=ProfileStore();
   final secure=const DesktopSecureStore();
+  final cabinetPreference=const CabinetPreference(DesktopSecureStore());
+  final windowsAutostart=WindowsAutostart();
+  bool? hideCabinet;
+  bool cabinetBusy=false,cabinetLoading=false,autostartBusy=false;
+  final settingsChanges=ValueNotifier<int>(0);
+  AutostartState? autostartState;
   final portals=<int,Uri>{};
   final names=<int,String>{};
   final suppressed=<Uri>{};
@@ -84,12 +91,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     windowManager.addListener(this);
     trayManager.addListener(this);
     unawaited(loadLibrary());
+    unawaited(loadCabinetPreference());
     unawaited(initVpn());
     updateTray();
   }
   @override void dispose(){
     exitGeneration++;for(final client in probeClients)client.close(force:true);probeClients.clear();
-    exits.dispose();traffic.dispose();
+    exits.dispose();traffic.dispose();settingsChanges.dispose();
     windowManager.removeListener(this);trayManager.removeListener(this);
     unawaited(core.dispose());
     WidgetsBinding.instance.removeObserver(this);super.dispose();
@@ -432,7 +440,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     return jsonEncode(old)==jsonEncode(store.snapshot())?CloudRefreshResult.unchanged:CloudRefreshResult.changed;
   }
   Future<void> openCloud(SavedProfile e)async{
-    if(cloudOpen||!cloud(e)||!libraryWritable)return;
+    if(hideCabinet==true||cloudOpen||!cloud(e)||!libraryWritable)return;
     cloudOpen=true;
     try{
       await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ValueListenableBuilder<Map<int,ExitIdentity>>(
@@ -558,21 +566,83 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
     try{extra=filteredSupportSnapshot(await core.snapshot().timeout(const Duration(seconds:4)));}catch(_){}
     final domainHealth=await domainResult;
     if(!mounted)return;
-    final report=['VPS Control Client $appVersion (72)','Xray $coreVersion','NATIVE: ${observed?status.connectionState.name:"unknown"}','EXIT COUNTRY: $exitDiagnostic','ROUTING: Xray profile / ${Platform.isWindows?"Wintun":"Linux TUN"}','DOMAIN PROBE: $domainHealth',Platform.isWindows?'WFP: native session protection':'FAIL OPEN: stop / lease expiry / network change',if(diagnostic.isNotEmpty)diagnostic,if(extra.isNotEmpty)extra].join('\n');
+    final report=['VPS Control Client $appVersion (73)','Xray $coreVersion','NATIVE: ${observed?status.connectionState.name:"unknown"}','EXIT COUNTRY: $exitDiagnostic','ROUTING: Xray profile / ${Platform.isWindows?"Wintun":"Linux TUN"}','DOMAIN PROBE: $domainHealth',Platform.isWindows?'WFP: native session protection':'FAIL OPEN: stop / lease expiry / network change',if(diagnostic.isNotEmpty)diagnostic,if(extra.isNotEmpty)extra].join('\n');
     await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const VccText('Диагностика'),content:SingleChildScrollView(child:SelectableText(report)),actions:[TextButton.icon(onPressed:()=>Clipboard.setData(ClipboardData(text:report)),icon:const Icon(Icons.copy),label:const VccText('Копировать')),TextButton(onPressed:()=>Navigator.pop(c),child:const VccText('Закрыть'))]));
+  }
+  void refreshSettings(){if(mounted)settingsChanges.value++;}
+  Future<void> loadCabinetPreference()async{
+    if(cabinetLoading)return;
+    cabinetLoading=true;
+    try{final hidden=await cabinetPreference.read();if(mounted)setState(()=>hideCabinet=hidden);}
+    catch(_){if(mounted)setState(()=>hideCabinet=null);}
+    finally{cabinetLoading=false;refreshSettings();}
+  }
+  Future<void> setCabinetHidden(bool hidden)async{
+    if(cabinetBusy||hideCabinet==null)return;
+    cabinetBusy=true;refreshSettings();
+    try{
+      await cabinetPreference.write(hidden);
+      if(mounted)setState(()=>hideCabinet=hidden);
+    }catch(_){if(mounted)showNotice(localized('Не удалось сохранить настройку кабинета.','Could not save the cabinet preference.'));}
+    finally{cabinetBusy=false;refreshSettings();}
+  }
+  Future<void> readAutostart()async{
+    if(autostartBusy)return;
+    autostartBusy=true;refreshSettings();
+    autostartState=await windowsAutostart.read();
+    autostartBusy=false;refreshSettings();
+  }
+  Future<void> setAutostart(bool enabled)async{
+    if(autostartBusy)return;
+    autostartBusy=true;refreshSettings();
+    autostartState=await windowsAutostart.write(enabled);
+    autostartBusy=false;refreshSettings();
+    if(mounted&&autostartState!=(enabled?AutostartState.enabled:AutostartState.disabled))
+      showNotice(localized('Не удалось изменить автозапуск. Проверьте состояние в настройках.','Could not change startup. Check its state in Settings.'));
+  }
+  String autostartDescription(){
+    if(autostartBusy)return localized('Проверяем состояние…','Checking status…');
+    if(autostartState==AutostartState.differentAccount)
+      return localized('Войдите под той же учётной записью администратора.','Sign in using the same administrator account.');
+    if(autostartState==AutostartState.unavailable)
+      return localized('Не удалось проверить автозапуск.','Could not check startup.');
+    return localized('При входе в Windows · без подключения VPN','At Windows sign-in · without connecting VPN');
   }
   Future<void> settings()async{
     if(settingsOpen)return;settingsOpen=true;
+    if(Platform.isWindows&&!autostartBusy)unawaited(readAutostart());
+    if(hideCabinet==null)unawaited(loadCabinetPreference());
     try{
-      await showModalBottomSheet<void>(context:context,isScrollControlled:true,backgroundColor:const Color(0xff151e36),builder:(c)=>StatefulBuilder(builder:(c,update)=>SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,18,20,20),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      await showModalBottomSheet<void>(context:context,isScrollControlled:true,backgroundColor:const Color(0xff151e36),builder:(c)=>ValueListenableBuilder<int>(valueListenable:settingsChanges,builder:(c,revision,child){
+        return SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,18,20,20),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Row(children:[const Expanded(child:VccText('Настройки',style:TextStyle(fontSize:20,fontWeight:FontWeight.bold))),IconButton(onPressed:()=>Navigator.pop(c),icon:const Icon(Icons.close))]),
         const SizedBox(height:8),
-        Row(children:[const Expanded(child:VccText('Язык')),ChoiceChip(label:const Text('Русский'),selected:!vccEnglish.value,onSelected:libraryWritable?(_)async{vccEnglish.value=false;updateTray();await saveLibrary();if(c.mounted)update((){});}:null),const SizedBox(width:8),ChoiceChip(label:const Text('English'),selected:vccEnglish.value,onSelected:libraryWritable?(_)async{vccEnglish.value=true;updateTray();await saveLibrary();if(c.mounted)update((){});}:null)]),
+        Row(children:[const Expanded(child:VccText('Язык')),ChoiceChip(label:const Text('Русский'),selected:!vccEnglish.value,onSelected:libraryWritable?(_)async{vccEnglish.value=false;updateTray();await saveLibrary();refreshSettings();}:null),const SizedBox(width:8),ChoiceChip(label:const Text('English'),selected:vccEnglish.value,onSelected:libraryWritable?(_)async{vccEnglish.value=true;updateTray();await saveLibrary();refreshSettings();}:null)]),
         const Divider(height:28),
+        SwitchListTile(contentPadding:EdgeInsets.zero,
+          secondary:const Icon(Icons.person_off_outlined),
+          title:Text(localized('Скрыть кабинет клиента','Hide client cabinet')),
+          value:hideCabinet==true,
+          subtitle:hideCabinet==null?Text(cabinetLoading?localized('Загрузка…','Loading…'):localized('Настройка недоступна','Preference unavailable')):null,
+          onChanged:hideCabinet!=null&&!cabinetBusy?setCabinetHidden:null),
+        if(hideCabinet==null&&!cabinetLoading)
+          Align(alignment:Alignment.centerRight,child:TextButton(onPressed:loadCabinetPreference,child:Text(localized('Повторить проверку','Retry')))),
+        if(Platform.isWindows)...[
+          SwitchListTile(contentPadding:EdgeInsets.zero,
+            secondary:const Icon(Icons.power_settings_new),
+            title:Text(localized('Автозапуск с системой','Launch at startup')),
+            subtitle:Text(autostartDescription()),
+            value:autostartState==AutostartState.enabled,
+            onChanged:!autostartBusy&&(autostartState==AutostartState.enabled||autostartState==AutostartState.disabled)?
+              setAutostart:null),
+          if(!autostartBusy&&autostartState==AutostartState.unavailable)
+            Align(alignment:Alignment.centerRight,child:TextButton(onPressed:readAutostart,child:Text(localized('Повторить проверку','Retry')))),
+        ],
+        const Divider(height:20),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.shield_outlined),title:Text(localized('Защита сети','Network protection')),subtitle:Text(Platform.isWindows?localized('Системная защита Windows','Windows session protection'):localized('Без постоянной блокировки сети','No persistent network block')),trailing:const Icon(Icons.chevron_right),onTap:openVpnSettings),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.info_outline),title:const VccText('Диагностика'),onTap:(){Navigator.pop(c);unawaited(diagnostics());}),
-        const Text('VPS Control Client $appVersion · 72',style:TextStyle(color:muted,fontSize:12)),
-      ])))));
+        const Text('VPS Control Client $appVersion · 73',style:TextStyle(color:muted,fontSize:12)),
+      ])));}));
     }finally{settingsOpen=false;}
   }
   String speed(int bytes)=>'${(bytes*8/1000000).toStringAsFixed(1)} ${localized("Мбит/с","Mbps")}';
@@ -609,8 +679,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver,WindowListener,
         if(!libraryLoading&&store.items.isEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(localized('Нет профилей','No profiles'),style:const TextStyle(color:muted))),
         for(final e in store.items)ListTile(contentPadding:EdgeInsets.zero,leading:Icon(e.id==store.selectedId?Icons.radio_button_checked:Icons.radio_button_unchecked,color:e.id==store.selectedId?cyan:muted),title:profileName(e),subtitle:Text(protocolLabel(e.profile.config),maxLines:1,overflow:TextOverflow.ellipsis),onTap:editable?()=>choose(e.id):null,trailing:PopupMenuButton<String>(enabled:!busy,onSelected:(v)async{if(v=='details')await profileDetails(e);if(v=='rename')await editProfile(e);if(v=='delete')await deleteProfile(e);if(v=='refresh')await refresh(e);},itemBuilder:(_)=>[const PopupMenuItem(value:'details',child:VccText('Профиль')),PopupMenuItem(value:'rename',enabled:editable,child:const VccText('Переименовать')),if(e.source!=null)PopupMenuItem(value:'refresh',enabled:editable,child:const VccText('Обновить')),PopupMenuItem(value:'delete',enabled:editable,child:const VccText('Удалить'))])),
       ])),
-      const SizedBox(height:12),
-      CloudControlCard(eligible:selected!=null&&cloud(selected)&&libraryWritable,onOpen:selected!=null&&cloud(selected)?()=>openCloud(selected):null),
+      if(hideCabinet!=true)...[
+        const SizedBox(height:12),
+        CloudControlCard(eligible:selected!=null&&cloud(selected)&&libraryWritable,onOpen:selected!=null&&cloud(selected)?()=>openCloud(selected):null),
+      ],
     ]))))));
   }
 }

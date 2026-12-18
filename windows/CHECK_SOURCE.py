@@ -38,7 +38,7 @@ class Common(unittest.TestCase):
         self.assertNotIn('writeAsString',s)
     def test_platform_source(self):
         s=(ROOT/'pubspec.yaml').read_text(encoding='utf-8')
-        self.assertIn('version: 1.0.13+72',s)
+        self.assertIn('version: 1.0.14+73',s)
         self.assertNotIn('mobile_scanner',s)
         self.assertIn('flutter_vless: 1.1.8+1',s)
     def test_country_flag_images(self):
@@ -150,6 +150,23 @@ class Windows(unittest.TestCase):
             self.assertEqual(levels[0].get('level'),'requireAdministrator')
             self.assertEqual(levels[0].get('uiAccess'),'false')
             self.assertIn('target_link_options(${BINARY_NAME} PRIVATE "/MANIFESTUAC:NO")',(r/'CMakeLists.txt').read_text(encoding='utf-8'))
+    def test_startup_preferences(self):
+        main=(ROOT/'lib/main.dart').read_text(encoding='utf-8')
+        pref=(ROOT/'lib/desktop_preferences.dart').read_text(encoding='utf-8')
+        launcher=(WIN/'Launcher.cs').read_text(encoding='utf-8')
+        startup=(WIN/'Startup.cs').read_text(encoding='utf-8')
+        self.assertIn('if(hideCabinet!=true)...[',main)
+        self.assertIn('hide-client-cabinet-v1',pref)
+        self.assertIn('runInShell:false',pref)
+        self.assertIn("return read();",pref)
+        self.assertIn('if(args.Length==0 || startup) Run(app,"",-1);',launcher)
+        self.assertLess(launcher.index('return Startup.Execute'),launcher.index('using(Mutex'))
+        self.assertIn('if(SessionSid()!=sid) return DifferentAccount;',startup)
+        self.assertIn('d.Principal.LogonType=InteractiveToken',startup)
+        self.assertIn('d.Settings.ExecutionTimeLimit="PT0S"',startup)
+        self.assertIn('a.Arguments="--startup"',startup)
+        self.assertIn('root.DeleteTask(name,0)',startup)
+        self.assertIn('--autostart-uninstall',(WIN/'installer.iss').read_text(encoding='utf-8'))
     def test_installer(self):
         s=(WIN/'installer.iss').read_text(encoding='utf-8')
         self.assertIn('AppMutex=',s);self.assertIn('InitializeUninstall()',s)
